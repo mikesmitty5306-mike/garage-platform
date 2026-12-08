@@ -1,0 +1,4 @@
+barlow-condensed-bold.woff2 and dm-sans-variable.woff2
+Barlow Condensed and DM Sans are distributed under the SIL Open Font License 1.1.
+See barlowcondensed-LICENSE.txt and dmsans-LICENSE.txt in this directory.
+Webfont distributions from Fontsource.

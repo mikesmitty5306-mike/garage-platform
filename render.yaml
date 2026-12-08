@@ -1,0 +1,99 @@
+databases:
+  - name: performance-db
+    databaseName: performance
+    user: performance
+    postgresMajorVersion: "17"
+    diskSizeGB: 1
+    ipAllowList: []
+
+envVarGroups:
+  - name: performance-settings
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: TRAINING_STATUS
+        value: waitlist
+      - key: STRIPE_TAX
+        value: "false"
+      - key: PAST_DUE_ACCESS
+        value: "true"
+
+services:
+  - type: web
+    name: performance-web
+    runtime: node
+    buildCommand: npm ci --include=dev && npm run build
+    preDeployCommand: npm run db:deploy
+    startCommand: npm start
+    domains:
+      - garagetraining.net
+    healthCheckPath: /
+    envVars:
+      - fromGroup: performance-settings
+      - key: DATABASE_URL
+        fromDatabase: {name: performance-db, property: connectionString}
+      - key: APP_URL
+        value: https://garagetraining.net
+      - key: AUTH_URL
+        value: https://garagetraining.net
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: AUTH_RESEND_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: OIDC_PRIVATE_KEY
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_PRICE_THROWING_MONTH
+        sync: false
+      - key: STRIPE_PRICE_STRENGTH_TRAINING_MONTH
+        sync: false
+      - key: STRIPE_PRICE_REMOTE_COACHING_MONTH
+        sync: false
+      - key: COACH_INTAKE_EMAIL
+        sync: false
+      - key: STRIPE_PRICE_COACH_DB_MONTH
+        sync: false
+      - key: STRIPE_PRICE_TRAINING_MONTH
+        sync: false
+      - key: COACH_DB_URL
+        sync: false
+
+  - type: cron
+    name: performance-reconcile
+    runtime: node
+    schedule: "15 4 * * *"
+    buildCommand: npm ci --include=dev
+    startCommand: npm run reconcile
+    envVars:
+      - fromGroup: performance-settings
+      - key: DATABASE_URL
+        fromDatabase: {name: performance-db, property: connectionString}
+      - key: APP_URL
+        fromService: {name: performance-web, type: web, envVarKey: APP_URL}
+      - key: STRIPE_SECRET_KEY
+        fromService: {name: performance-web, type: web, envVarKey: STRIPE_SECRET_KEY}
+      - key: STRIPE_PRICE_THROWING_MONTH
+        fromService: {name: performance-web, type: web, envVarKey: STRIPE_PRICE_THROWING_MONTH}
+      - key: STRIPE_PRICE_STRENGTH_TRAINING_MONTH
+        fromService: {name: performance-web, type: web, envVarKey: STRIPE_PRICE_STRENGTH_TRAINING_MONTH}
+      - key: STRIPE_PRICE_REMOTE_COACHING_MONTH
+        fromService: {name: performance-web, type: web, envVarKey: STRIPE_PRICE_REMOTE_COACHING_MONTH}
+      - key: COACH_INTAKE_EMAIL
+        fromService: {name: performance-web, type: web, envVarKey: COACH_INTAKE_EMAIL}
+      - key: EMAIL_FROM
+        fromService: {name: performance-web, type: web, envVarKey: EMAIL_FROM}
+      - key: AUTH_RESEND_KEY
+        fromService: {name: performance-web, type: web, envVarKey: AUTH_RESEND_KEY}
+      - key: STRIPE_PRICE_COACH_DB_MONTH
+        fromService: {name: performance-web, type: web, envVarKey: STRIPE_PRICE_COACH_DB_MONTH}
+      - key: STRIPE_PRICE_TRAINING_MONTH
+        fromService: {name: performance-web, type: web, envVarKey: STRIPE_PRICE_TRAINING_MONTH}
+      - key: COACH_DB_URL
+        fromService: {name: performance-web, type: web, envVarKey: COACH_DB_URL}

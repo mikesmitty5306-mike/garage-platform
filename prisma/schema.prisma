@@ -1,0 +1,282 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  coach
+  athlete
+  admin
+}
+
+enum ProductStatus {
+  live
+  waitlist
+  hidden
+}
+
+enum Source {
+  stripe
+  apple
+  google
+  manual
+}
+
+enum Interval {
+  month
+  year
+}
+
+enum ClientType {
+  web
+  mobile
+}
+
+model User {
+  id               String              @id @default(cuid())
+  email            String              @unique
+  emailVerified    DateTime?
+  name             String?
+  image            String?
+  roles            Role[]              @default([athlete])
+  sport            String?
+  stripeCustomerId String?             @unique
+  createdAt        DateTime            @default(now())
+  coachDatabaseAccess CoachDatabaseAccess?
+  accounts         Account[]
+  sessions         Session[]
+  memberships      Membership[]
+  subscriptions    Subscription[]
+  entitlements     Entitlement[]
+  codes            AuthorizationCode[]
+  refreshTokens    RefreshToken[]
+}
+
+model Account {
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([provider, providerAccountId])
+}
+
+model Session {
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@id([identifier, token])
+}
+
+model Organization {
+  id            String         @id @default(cuid())
+  name          String
+  memberships   Membership[]
+  subscriptions Subscription[]
+  entitlements  Entitlement[]
+}
+
+model Membership {
+  userId       String
+  orgId        String
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@id([userId, orgId])
+}
+
+model Product {
+  key           String          @id
+  name          String
+  status        ProductStatus
+  plans         Plan[]
+  subscriptions Subscription[]
+  entitlements  Entitlement[]
+  waitlist      WaitlistEntry[]
+}
+
+model Plan {
+  id            String         @id
+  productKey    String
+  product       Product        @relation(fields: [productKey], references: [key])
+  interval      Interval
+  stripePriceId String?        @unique
+  trialDays     Int            @default(0)
+  prices        StripePrice[]
+  subscriptions Subscription[]
+
+  @@unique([productKey, interval])
+}
+
+model StripePrice {
+  id     String @id
+  planId String
+  plan   Plan   @relation(fields: [planId], references: [id])
+}
+
+model Subscription {
+  id                String        @id @default(cuid())
+  userId            String?
+  user              User?         @relation(fields: [userId], references: [id])
+  orgId             String?
+  org               Organization? @relation(fields: [orgId], references: [id])
+  productKey        String
+  product           Product       @relation(fields: [productKey], references: [key])
+  planId            String?
+  plan              Plan?         @relation(fields: [planId], references: [id])
+  source            Source
+  externalId        String
+  status            String
+  currentPeriodEnd  DateTime?
+  cancelAtPeriodEnd Boolean       @default(false)
+  intake            CoachingIntake?
+
+  @@unique([source, externalId])
+  @@index([userId, productKey])
+  @@index([orgId, productKey])
+}
+
+model Entitlement {
+  id         String        @id @default(cuid())
+  subject    String
+  userId     String?
+  user       User?         @relation(fields: [userId], references: [id])
+  orgId      String?
+  org        Organization? @relation(fields: [orgId], references: [id])
+  productKey String
+  product    Product       @relation(fields: [productKey], references: [key])
+  active     Boolean
+  expiresAt  DateTime?
+  source     Source
+
+  @@unique([subject, productKey, source])
+}
+
+model WaitlistEntry {
+  id         String   @id @default(cuid())
+  email      String
+  productKey String
+  product    Product  @relation(fields: [productKey], references: [key])
+  createdAt  DateTime @default(now())
+
+  @@unique([email, productKey])
+}
+
+model WebhookEvent {
+  id          String   @id
+  type        String
+  processedAt DateTime @default(now())
+}
+
+model AppClient {
+  id               String              @id
+  redirectUris     String[]
+  type             ClientType
+  allowedScopes    String[]
+  webhookUrl       String?
+  webhookSecretEnv String?
+  codes            AuthorizationCode[]
+  refreshTokens    RefreshToken[]
+}
+
+model AuthorizationCode {
+  digest      String    @id
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId    String
+  client      AppClient @relation(fields: [clientId], references: [id])
+  redirectUri String
+  challenge   String
+  scope       String
+  nonce       String?
+  expiresAt   DateTime
+}
+
+model RefreshToken {
+  digest    String    @id
+  family    String
+  clientId  String
+  client    AppClient @relation(fields: [clientId], references: [id])
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scope     String
+  expiresAt DateTime
+  revoked   Boolean   @default(false)
+
+  @@index([family])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  action    String
+  subject   String?
+  detail    String?
+  createdAt DateTime @default(now())
+}
+
+model Delivery {
+  id          String    @id @default(cuid())
+  target      String
+  kind        String
+  payload     Json
+  attempts    Int       @default(0)
+  nextAttempt DateTime  @default(now())
+  deliveredAt DateTime?
+  lastError   String?
+
+  @@index([deliveredAt, nextAttempt])
+}
+
+model RateBucket {
+  key       String   @id
+  count     Int      @default(1)
+  expiresAt DateTime
+}
+
+model CoachingIntake {
+  subscriptionId String       @id
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  name           String
+  sport          String
+  position       String
+  age            Int
+  goals          String
+  injuries       String
+  availability   String
+  createdAt      DateTime     @default(now())
+
+  @@index([createdAt])
+}
+
+enum CoachAccessStatus {
+  pending
+  active
+  to_remove
+}
+
+model CoachDatabaseAccess {
+  userId   String            @id
+  user     User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status   CoachAccessStatus
+  revision String
+}

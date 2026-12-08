@@ -1,0 +1,284 @@
+
+> performance-platform@1.0.0 preflight
+> npm run lint && npm run typecheck && npm run build && npm test
+
+
+> performance-platform@1.0.0 lint
+> eslint .
+
+
+> performance-platform@1.0.0 typecheck
+> next typegen && tsc --noEmit
+
+Generating route types...
+✓ Route types generated successfully
+
+> performance-platform@1.0.0 build
+> next build
+
+   ▲ Next.js 15.5.29
+   - Experiments (use with caution):
+     · cpus: 2
+
+   Creating an optimized production build ...
+ ✓ Compiled successfully in 19.3s
+   Linting and checking validity of types ...
+   Collecting page data ...
+   Generating static pages (0/10) ...
+   Generating static pages (2/10) 
+   Generating static pages (4/10) 
+   Generating static pages (7/10) 
+ ✓ Generating static pages (10/10)
+   Finalizing page optimization ...
+   Collecting build traces ...
+
+Route (app)                                 Size  First Load JS
+┌ ƒ /                                      181 B         111 kB
+├ ƒ /_not-found                            149 B         103 kB
+├ ƒ /.well-known/jwks.json                 149 B         103 kB
+├ ƒ /.well-known/openid-configuration      149 B         103 kB
+├ ƒ /[legal]                               203 B         111 kB
+├ ƒ /about                                 203 B         111 kB
+├ ƒ /account                               203 B         111 kB
+├ ƒ /admin                                 181 B         111 kB
+├ ƒ /admin/waitlist.csv                    149 B         103 kB
+├ ƒ /api/auth/[...nextauth]                149 B         103 kB
+├ ƒ /api/stripe/webhook                    149 B         103 kB
+├ ƒ /api/v1/me/entitlements                149 B         103 kB
+├ ƒ /dashboard                             181 B         111 kB
+├ ƒ /demo/billing                          203 B         111 kB
+├ ƒ /demo/checkout                         203 B         111 kB
+├ ƒ /demo/database                         203 B         111 kB
+├ ƒ /intake/[key]                          203 B         111 kB
+├ ƒ /oauth/authorize                       149 B         103 kB
+├ ƒ /oauth/revoke                          149 B         103 kB
+├ ƒ /oauth/token                           149 B         103 kB
+├ ƒ /oauth/userinfo                        149 B         103 kB
+├ ƒ /open/coach-db                         149 B         103 kB
+├ ƒ /pricing                               181 B         111 kB
+├ ƒ /products                              203 B         111 kB
+├ ƒ /products/[key]                        203 B         111 kB
+├ ƒ /signin                                203 B         111 kB
+├ ƒ /signin/error                          203 B         111 kB
+└ ƒ /signin/inbox                          203 B         111 kB
++ First Load JS shared by all             103 kB
+  ├ chunks/255-73938ce8a8eac1ad.js       46.6 kB
+  ├ chunks/4bd1b696-c023c6e3521b1417.js  54.2 kB
+  └ other shared chunks (total)           1.9 kB
+
+
+ƒ Middleware                             34.8 kB
+
+ƒ  (Dynamic)  server-rendered on demand
+
+
+> performance-platform@1.0.0 test
+> node scripts/local.mjs test
+
+test_jwks_claims (test_sdk.PlatformTests.test_jwks_claims) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.220s
+
+OK
+   ▲ Next.js 15.5.29
+   - Local:        http://127.0.0.1:3197
+   - Network:      http://127.0.0.1:3197
+   - Experiments (use with caution):
+     · cpus: 2
+
+ ✓ Starting...
+ ○ Compiling /instrumentation ...
+ ✓ Compiled /instrumentation in 1996ms (86 modules)
+ ✓ Ready in 6.4s
+ ○ Compiling /middleware ...
+ ✓ Compiled /middleware in 703ms (116 modules)
+ ○ Compiling /.well-known/openid-configuration ...
+ ✓ Compiled /.well-known/openid-configuration in 4s (423 modules)
+ GET /.well-known/openid-configuration 200 in 4380ms
+
+ RUN  v3.2.7 /Users/michaelsmith1/Projects/performance-platform
+
+ ○ Compiling /signin ...
+ ✓ Compiled /signin in 7.7s (1096 modules)
+ GET /signin 200 in 11510ms
+ POST /signin 303 in 103ms
+ ○ Compiling /signin/inbox ...
+ ✓ Compiled /signin/inbox in 1606ms (1071 modules)
+ GET /signin/inbox 200 in 2127ms
+ ✓ Compiled /api/auth/[...nextauth] in 390ms (1073 modules)
+ ○ Compiling /pricing ...
+ ✓ Compiled /pricing in 583ms (1079 modules)
+ GET /pricing 200 in 1040ms
+ POST /pricing 303 in 73ms
+ ○ Compiling /demo/checkout ...
+ ✓ Compiled /demo/checkout in 611ms (1081 modules)
+ GET /demo/checkout?plan=coach-db-month 200 in 963ms
+ POST /demo/checkout?plan=coach-db-month 303 in 187ms
+ ○ Compiling /dashboard ...
+ ✓ Compiled /dashboard in 605ms (1083 modules)
+ GET /dashboard 200 in 1001ms
+ GET /dashboard 200 in 183ms
+ ○ Compiling /open/coach-db ...
+ ✓ Compiled /open/coach-db in 838ms (1085 modules)
+ GET /open/coach-db 403 in 1048ms
+ GET /signin 200 in 269ms
+ POST /signin 303 in 52ms
+ GET /signin/inbox 200 in 232ms
+ ○ Compiling /admin ...
+ ✓ Compiled /admin in 973ms (1087 modules)
+ GET /admin 200 in 1720ms
+ GET /admin 200 in 294ms
+ POST /admin 303 in 115ms
+ GET /admin 200 in 273ms
+ GET /dashboard 200 in 198ms
+ GET /open/coach-db 302 in 66ms
+ ○ Compiling /account ...
+ ✓ Compiled /account in 736ms (1089 modules)
+ GET /account 200 in 1086ms
+ POST /account 303 in 57ms
+ GET /account 200 in 133ms
+ ○ Compiling /admin/waitlist.csv ...
+ ✓ Compiled /admin/waitlist.csv in 582ms (1091 modules)
+ GET /admin/waitlist.csv 403 in 691ms
+ GET /dashboard 200 in 345ms
+ POST /dashboard 303 in 40ms
+ ○ Compiling /demo/billing ...
+ ✓ Compiled /demo/billing in 831ms (1093 modules)
+ GET /demo/billing 200 in 1196ms
+ POST /demo/billing 303 in 141ms
+ GET /dashboard 200 in 165ms
+ GET /admin 200 in 278ms
+ GET /admin 200 in 256ms
+ POST /admin 303 in 72ms
+ GET /admin 200 in 264ms
+ GET /open/coach-db 403 in 50ms
+ ○ Compiling /products/[key] ...
+ ✓ Compiled /products/[key] in 805ms (1095 modules)
+ GET /products/mocap 404 in 3845ms
+ GET /products/training 200 in 146ms
+ POST /products/training 303 in 45ms
+ GET /admin 307 in 177ms
+ GET /signin 200 in 144ms
+ POST /signin 303 in 49ms
+ GET /signin/inbox 200 in 158ms
+ GET /admin 200 in 415ms
+ POST /admin 303 in 128ms
+ GET /admin/waitlist.csv 200 in 65ms
+ ○ Compiling / ...
+ ✓ Compiled / in 1809ms (1097 modules)
+ GET / 200 in 2178ms
+ ○ Compiling /products ...
+ ✓ Compiled /products in 780ms (1099 modules)
+ GET /products 200 in 1433ms
+ GET /products/throwing 200 in 166ms
+ GET /products/strength-training 200 in 147ms
+ GET /products/remote-coaching 200 in 137ms
+ GET /products/training 200 in 137ms
+ GET /products/coach-db 200 in 148ms
+ ○ Compiling /about ...
+ ✓ Compiled /about in 1053ms (1101 modules)
+ GET /about 200 in 1379ms
+ GET /signin 200 in 123ms
+ ○ Compiling /signin/error ...
+ ✓ Compiled /signin/error in 878ms (1103 modules)
+ GET /signin/error 200 in 1220ms
+ GET /signin/inbox 200 in 122ms
+ GET /pricing?interval=year 200 in 162ms
+ ○ Compiling /[legal] ...
+ ✓ Compiled /[legal] in 837ms (1105 modules)
+ GET /terms 200 in 2479ms
+ GET /privacy 200 in 147ms
+ GET /refunds 200 in 132ms
+ GET /signin 200 in 150ms
+ POST /signin 303 in 67ms
+ GET /signin/inbox 200 in 164ms
+ ○ Compiling /intake/[key] ...
+ ✓ Compiled /intake/[key] in 3.9s (1107 modules)
+ GET /intake/throwing 200 in 6415ms
+ GET /products/throwing 200 in 234ms
+ POST /products/throwing 303 in 59ms
+ GET /demo/checkout?plan=throwing-month 200 in 190ms
+ POST /demo/checkout?plan=throwing-month 303 in 100ms
+ GET /dashboard 200 in 250ms
+ GET /intake/throwing 200 in 303ms
+ POST /intake/throwing 303 in 68ms
+ GET /intake/throwing 200 in 436ms
+ GET /intake/throwing 200 in 466ms
+ POST /intake/throwing 303 in 156ms
+ POST /intake/throwing 303 in 145ms
+ GET /intake/throwing 200 in 178ms
+ GET /admin 307 in 225ms
+ GET /signin 200 in 186ms
+ POST /signin 303 in 44ms
+ GET /signin/inbox 200 in 133ms
+ GET /admin 200 in 397ms
+ ✓ tests/website.test.ts (5 tests) 59152ms
+   ✓ website forms complete local magic link, purchase, account update and cancellation  31565ms
+   ✓ hidden products, waitlist signup, staff grant and CSV are enforced through the website  5845ms
+   ✓ marketing pages, legal labels, monthly prices and security headers  10522ms
+   ✓ coaching checkout stores one intake, notifies the coach and grants no app access  11201ms
+ GET /.well-known/openid-configuration 200 in 61ms
+ ○ Compiling /oauth/authorize ...
+ ✓ Compiled /oauth/authorize in 2.4s (1110 modules)
+ GET /oauth/authorize?client_id=mocap-mobile&redirect_uri=com.yourbrand.mocap%3A%2F%2Fcallback&response_type=code&code_challenge_method=S256&code_challenge=3G-eimAcBiEay3C_AuGOVCJEfrlT52ASnQ3XrRNwWH8&scope=openid+email+profile+entitlements+offline_access&state=6GGkT3wtHOv2_sgP-M6-WxR4rkEKo1cDx-yMeJqAbLwIqHNkRsbJOpkwJKOOsury&nonce=XwEICILMaMLOXQ285IS5_S16r07Ys4jwsLD5ESYjljOk8EgzkUUnvCtjEtIwZd37 302 in 2582ms
+ ○ Compiling /oauth/token ...
+ ✓ Compiled /oauth/token in 994ms (1112 modules)
+ POST /oauth/token 200 in 1180ms
+ POST /oauth/token 400 in 43ms
+ ○ Compiling /.well-known/jwks.json ...
+ ✓ Compiled /.well-known/jwks.json in 1443ms (1114 modules)
+ GET /.well-known/jwks.json 200 in 1613ms
+ GET /.well-known/jwks.json 200 in 22ms
+ ○ Compiling /oauth/userinfo ...
+ ✓ Compiled /oauth/userinfo in 1018ms (1116 modules)
+ GET /oauth/userinfo 200 in 1142ms
+ ○ Compiling /api/v1/me/entitlements ...
+ ✓ Compiled /api/v1/me/entitlements in 1592ms (1118 modules)
+ GET /api/v1/me/entitlements 200 in 1719ms
+ GET /api/v1/me/entitlements 200 in 34ms
+ POST /oauth/token 200 in 68ms
+ POST /oauth/token 400 in 47ms
+ POST /oauth/token 400 in 41ms
+ GET /api/v1/me/entitlements 401 in 29ms
+ GET /oauth/authorize?client_id=mocap-mobile&redirect_uri=com.yourbrand.mocap%3A%2F%2Fcallback%2F&response_type=code&code_challenge_method=S256&code_challenge=S9EUsiRDNWSlUCGq_p0XV4tu8YhBIuCK73uFUh7s-yM&scope=openid+email+profile+entitlements+offline_access&state=DHacIAwRVFZ6P-AcqdKTtFWh8tVD_l1uiEc-vp8599LCAotc4uiaKWjxoD0fGo3H&nonce=AEdEQwafJkPktsbrKYKKirOSoAXPZvo0YfKiKMyjD8tInc3nplAbRgVJDfyUZcWz 400 in 66ms
+ GET /oauth/authorize?client_id=mocap-mobile&redirect_uri=com.yourbrand.mocap%3A%2F%2Fcallback&response_type=code&code_challenge=S9EUsiRDNWSlUCGq_p0XV4tu8YhBIuCK73uFUh7s-yM&scope=openid+email+profile+entitlements+offline_access&state=DHacIAwRVFZ6P-AcqdKTtFWh8tVD_l1uiEc-vp8599LCAotc4uiaKWjxoD0fGo3H&nonce=AEdEQwafJkPktsbrKYKKirOSoAXPZvo0YfKiKMyjD8tInc3nplAbRgVJDfyUZcWz 400 in 36ms
+ GET /oauth/authorize?client_id=mocap-mobile&redirect_uri=com.yourbrand.mocap%3A%2F%2Fcallback&response_type=code&code_challenge=S9EUsiRDNWSlUCGq_p0XV4tu8YhBIuCK73uFUh7s-yM&scope=openid+admin&state=DHacIAwRVFZ6P-AcqdKTtFWh8tVD_l1uiEc-vp8599LCAotc4uiaKWjxoD0fGo3H&nonce=AEdEQwafJkPktsbrKYKKirOSoAXPZvo0YfKiKMyjD8tInc3nplAbRgVJDfyUZcWz&code_challenge_method=S256 400 in 27ms
+ GET /oauth/authorize?client_id=mocap-mobile&redirect_uri=com.yourbrand.mocap%3A%2F%2Fcallback&response_type=code&code_challenge=S9EUsiRDNWSlUCGq_p0XV4tu8YhBIuCK73uFUh7s-yM&scope=openid+offline_access&state=DHacIAwRVFZ6P-AcqdKTtFWh8tVD_l1uiEc-vp8599LCAotc4uiaKWjxoD0fGo3H&nonce=AEdEQwafJkPktsbrKYKKirOSoAXPZvo0YfKiKMyjD8tInc3nplAbRgVJDfyUZcWz&code_challenge_method=S256 302 in 52ms
+ POST /oauth/token 400 in 42ms
+ POST /oauth/token 200 in 49ms
+ GET /api/v1/me/entitlements 403 in 30ms
+ ○ Compiling /oauth/revoke ...
+ ✓ Compiled /oauth/revoke in 926ms (1120 modules)
+ POST /oauth/revoke 200 in 1050ms
+ POST /oauth/token 400 in 49ms
+ GET /oauth/authorize?client_id=web-test&response_type=code&scope=openid+email+profile+entitlements&redirect_uri=http%3A%2F%2Flocalhost%3A4197%2Fcallback&state=YuM_j03Jco5_M62a-6idMYGEJZ4DYj7-Ms5oll-2fcU&nonce=L_GXjYgAUbd27jjcVBJX_UpckAvjNcz6gcN4JRWrs4o&code_challenge_method=S256&code_challenge=RCuyjQIJO2QIpGFh3bwhHcBEnUwss_yD2rZM1sSHTvQ 302 in 82ms
+ POST /oauth/token 200 in 72ms
+ GET /.well-known/jwks.json 200 in 48ms
+ GET /.well-known/jwks.json 200 in 33ms
+ GET /api/v1/me/entitlements 200 in 71ms
+ GET /api/v1/me/entitlements 200 in 32ms
+ ✓ tests/oauth.test.ts (3 tests) 11325ms
+   ✓ mobile custom-scheme PKCE, public JWKS, rotating refresh, immediate entitlements and revocation  8951ms
+   ✓ redirect binding, required S256, invalid verifier, scopes and explicit revocation  1535ms
+   ✓ separate web stub completes real SSO and displays both entitlement outcomes  802ms
+ ✓ tests/billing.test.ts (7 tests) 999ms
+   ✓ signed Checkout, subscription and invoice events update the audit log and effective access  474ms
+ ✓ tests/secrets.test.ts (1 test) 566ms
+   ✓ distributable project files contain no provider secrets or private keys  563ms
+ GET /.well-known/jwks.json 200 in 22ms
+ ✓ tests/entitlements.test.ts (5 tests) 1056ms
+   ✓ expired grant disappears on reads before the next reconciliation  522ms
+ ✓ tests/coach-access.test.ts (1 test) 930ms
+   ✓ managed invitations, retries, terminal failure, removal and resubscription  928ms
+ ✓ tests/copy.test.ts (4 tests) 156ms
+ ✓ tests/outbox.test.ts (2 tests) 133ms
+ ✓ tests/connectors.test.ts (3 tests) 20ms
+ ✓ tests/stripe-setup.test.ts (1 test) 11ms
+
+ Test Files  10 passed (10)
+      Tests  32 passed (32)
+   Start at  09:40:19
+   Duration  85.56s (transform 646ms, setup 0ms, collect 5.64s, tests 74.35s, environment 3ms, prepare 2.90s)
+
+[?25h

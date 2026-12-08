@@ -1,0 +1,14 @@
+{
+  "name": "platform-sdk-js",
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.mts",
+      "default": "./index.mjs"
+    }
+  },
+  "dependencies": {
+    "jose": "^6.1.0"
+  }
+}
