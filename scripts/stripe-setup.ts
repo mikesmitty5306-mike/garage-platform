@@ -62,16 +62,21 @@ export async function setupStripeCatalog(stripe: Stripe) {
     }
   }
 }
+class StripeModeError extends Error {}
 async function main() {
   if (existsSync('.env')) process.loadEnvFile('.env')
   const key = process.env.STRIPE_SECRET_KEY || ''
-  if (!key.startsWith('sk_test_') && !key.startsWith('rk_test_'))
-    throw new Error('Provide a Stripe test-mode secret key')
+  const live = process.argv.includes('--live')
+  const mode = live ? 'live' : 'test'
+  if (!['sk', 'rk'].some((prefix) => key.startsWith(prefix + '_' + mode + '_')))
+    throw new StripeModeError('Provide a Stripe ' + mode + '-mode secret key')
   await setupStripeCatalog(new Stripe(key))
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
   main().catch((e) => {
-    console.error(e.message)
+    console.error(
+      e instanceof StripeModeError ? e.message : 'Stripe catalog setup failed',
+    )
     process.exitCode = 1
   })

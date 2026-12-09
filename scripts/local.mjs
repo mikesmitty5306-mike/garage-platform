@@ -47,9 +47,10 @@ const env = {
     '/postgres?connection_limit=1&sslmode=disable',
   WATCHPACK_POLLING: 'true',
   NEXT_TELEMETRY_DISABLED: '1',
-  ADMIN_EMAILS: 'admin@example.test',
+  ADMIN_EMAILS: testing ? 'admin@example.test,accessibility@example.test' : 'admin@example.test',
   PYTHONDONTWRITEBYTECODE: '1',
   NEXT_DIST_DIR: testing ? '.local/test-next' : '.next',
+  ...(testing ? { COACH_DB_API_URL: '', COACH_DB_PROVISIONING_SECRET: '' } : {}),
   STRIPE_SECRET_KEY: '',
   AUTH_RESEND_KEY: '',
 }

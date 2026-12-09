@@ -1,5 +1,109 @@
 # Morning report
 
+## Adjustments 4
+
+### Sign-in and customer account
+
+- The sign-in email contains a link and six-digit code. The request opens **Enter code** immediately. A customer can also open the link in another browser and select **Confirm sign in**. Mail previews can fetch the page repeatedly. Only a same-origin form submission creates a session.
+- The link and code expire together after 15 minutes. Using either spends both. Five incorrect guesses lock the code. The emailed link remains available until use or expiry. Requests and code checks are limited by email and IP. The production email proof stays in the fragment and POST body, outside the request URL. Apply migration `0007_signin_challenge` with the existing migration process. Links issued by the previous release direct the customer to request a new email.
+- Customers receive plain emails for subscription activation, intake receipt, payment failure and recovery, scheduled cancellation and the end of a subscription. A fresh subscription opens a fresh coaching intake. Existing access policies continue during payment retries. Coaching intake requires an active or trialing paid period. Coach Database retains access during retries until an unpaid or canceled state or a scheduled end date.
+- **Billing history** opens the signed-in customer's Stripe portal. The dashboard shows failed payments, scheduled end dates and ended access. Local reads enforce the cutoff even when Stripe delivers the final event late. The delivery worker checks for expired Coach Database grants every 30 seconds.
+
+### Security
+
+The full audit initially reported two critical development dependency entries and one moderate entry. Updating Vitest and its dependencies resolved them. The review also fixed three high findings involving the readable session token, retained admin authority and sign-in links consumed by previews. Other fixes cover local return URLs, error logging, CSV cell prefixes and access at scheduled cancellation.
+
+Three medium owner checks remain. Verify the proxy's client IP handling, verify the Coach Database receiver's signature and replay enforcement, and restrict backup access to database session handles. Two low findings cover offline entitlement expiry and OIDC signing-key rotation. The review includes the controls, regression coverage and owner actions. [Security review](SECURITY_REVIEW.md)
+
+For the hosted billing walkthrough, verify invoice history is enabled and cancellation is set to the end of the billing period in the active portal configuration. [Stripe portal settings](https://docs.stripe.com/api/customer_portal/configurations/create)
+
+### Local verification
+
+| Check | Result |
+| --- | --- |
+| `npm run lint`, `npm run typecheck`, `npm run build` | Passed. The optimized Next.js build includes confirmation, code entry and the billing history route. |
+| `npm test` | 89 Vitest tests across 16 files and one Python SDK test passed. The suite ran against a fresh embedded PostgreSQL database, an HTTP website and local provider fixtures. |
+| `npm audit` and `npm audit --omit=dev` | Zero reported vulnerabilities in each audit. |
+| Local production HTTP check | Verified HSTS, per-request script nonces and the production CSP on successive responses. |
+| Phone sign-in verification | Separate HTTP clients exercised the requester, scanner and confirming browser. A DOM test verified the actual confirmation button submits the link fragment only on click. Missing and malformed links reached the recovery page. |
+
+Chromium, Firefox and WebKit could not start a controllable browser in this environment. A physical phone, hosted inbox and live billing or provisioning service were outside local verification. The workspace stayed local and the private environment file was left untouched.
+
+### Review and push commands
+
+Run these from the project directory. The working tree includes earlier pre-launch work. Inspect the untracked files and each staged hunk. The supplied task briefs and existing Stripe setup output are excluded from the staging commands below.
+
+```sh
+cd /Users/michaelsmith1/Projects/performance-platform
+git status --short --branch
+git diff --check -- . ':(exclude)render.env'
+git add -N -- . ':(exclude)render.env' ':(exclude)ADJUSTMENTS-*.md' ':(exclude)STRIPE-SETUP-OUTPUT.txt'
+git diff -- . ':(exclude)render.env'
+git add -p -- . ':(exclude)render.env' ':(exclude)ADJUSTMENTS-*.md' ':(exclude)STRIPE-SETUP-OUTPUT.txt'
+git diff --cached --check
+git diff --cached --stat
+git diff --cached -- . ':(exclude)render.env'
+```
+
+The following commands are for the owner when ready to release. Pushing `main` triggers the configured staging deployment.
+
+```sh
+git commit -m "Complete The Garage pre-launch adjustments 4"
+git push origin main
+```
+
+## Coach DB automation
+
+Set `COACH_DB_API_URL` and `COACH_DB_PROVISIONING_SECRET` together to enable signed Coach Database provisioning. Keep `COACH_DB_URL` as the customer sign-in destination. With either provisioning setting absent, staff handle access through Admin.
+
+An effective grant queues one invitation. Successful provisioning activates the dashboard link and queues an email telling the customer their invitation is on its way. An effective revoke hides the link immediately and records the account as revoked once the API succeeds. Admin shows each coach’s connector mode and most recent result.
+
+The outbox retries with the same event ID after 30 seconds, 1 minute, 2 minutes and 4 minutes. A fifth failure creates a manual account task and queues an alert to `ADMIN_EMAILS`. Migration `0006_coach_provisioning` preserves existing managed accounts.
+
+Lint and typecheck passed. Separate runs passed 42 Vitest tests and the Python SDK test, including the signed-request and queued-access tests using an in-process fake service. The full `npm test` run and the HTTP fake-server test were blocked when the sandbox denied a loopback listener (`EPERM`).
+
+## Adjustments 3
+
+### Site and admin changes
+
+- Render's web health check now calls `GET /api/health`. It runs a short PostgreSQL query and returns HTTP 200 with `{"ok":true,"db":true}` or HTTP 503 with both values false. At web startup, one line lists missing required settings by name.
+- Admin shows linked counts for active subscriptions by product, submitted intakes awaiting review, database accounts to create and accounts to remove. Intake filters use product and submission date in UTC. **Mark reviewed** saves the review time. Existing submissions start pending. Migration `0005_intake_review` runs with the existing deploy migration command.
+- The intake and Coach Database CSV downloads include all matching rows across pages. Only admins can download them. The database account list retains the invitation, confirmation and removal workflow.
+- **Send test email** uses the configured `EMAIL_FROM` and the signed-in admin's address. Sign-in, intake and database emails share the same sender setting. The local demo simulates delivery.
+- The [live payment checklist](GO_LIVE.md) covers activation, prices, the seven Snapshot events and sales and refunds. The earlier checklist named six events. The seventh is `charge.refunded`, which appears in the Admin webhook log. The catalog command uses test keys by default and accepts a live key with `--live`. The [domain checklist](DOMAIN_MOVE.md) covers DNS, existing email and Squarespace subscribers.
+- At phone widths, the main navigation opens from Menu, pricing cards stack, controls have a 44-pixel minimum target and wide tables scroll inside their own area. The [phone review checklist](REVIEW_CHECKLIST.md) covers each main page.
+
+### Verification and owner checks
+
+| Local check | Result |
+| --- | --- |
+| `npm run lint` and `npm run typecheck` | Passed |
+| `npm run build` | Optimized production build passed in an isolated Next.js output directory |
+| `npm test` | 68 Vitest tests across 14 files and the Python SDK test passed |
+| Health and startup | HTTP 200 with a working database. The production server returned HTTP 503 in 1.7 seconds against a database connection that never answered. One startup line listed only the missing variable names. |
+| Accessibility and mobile CSS | axe-core with jsdom found zero serious or critical violations on 21 server-rendered pages. The 375px CSS checks covered the collapsed menu, one-column pricing, 44px target minimums and table overflow. No browser was launched. |
+
+An earlier run overlapped a build and timed out loading the local signing keys. The complete standalone rerun passed with the existing timeouts.
+
+The remaining owner checks are physical-phone layout and contrast, hosted inbox delivery, legal approval, domain cutover, and live purchase and refund verification. The phone review includes a check for sideways page scroll. jsdom can check markup and CSS rules but cannot measure a rendered page. The live checklist uses a sandbox for the practice transaction and the first genuine sale and refund for live verification.
+
+There was no `ADJUSTMENTS-2.md` in this checkout. All work stayed local. The project's private `render.env` was left untouched.
+
+### Review, commit and push
+
+Run the commands from the project folder. The working tree also contains earlier staging setup changes, the supplied task brief and an existing `STRIPE-SETUP-OUTPUT.txt`. Review the complete staged diff before committing. At the commit prompt, enter **Adjustments 3** and save. Pushing `main` triggers the staging deployment.
+
+```sh
+cd /Users/michaelsmith1/Projects/performance-platform
+git status --short --branch
+git diff
+git add -A
+git diff --cached --stat
+git diff --cached
+git commit
+git push
+```
+
 ## Copy fixes
 
 Throwing is a one-month program with 1-on-1 coaching. Coaches use Coach Database to enter or import their own athletes’ assessment data, store it and run statistical analysis. Michael Smith builds the individualised program for both remote subscriptions.

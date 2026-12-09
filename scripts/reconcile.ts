@@ -13,17 +13,20 @@ async function main() {
       recompute(tx, userId ? { userId } : { orgId: orgId! }, productKey),
     )
   while (
-    await db.delivery.count({ where: { deliveredAt: null, nextAttempt: { lte: new Date() } } })
+    await db.delivery.count({
+      where: { deliveredAt: null, failedAt: null, nextAttempt: { lte: new Date() } },
+    })
   )
     await drain()
+  await db.signInChallenge.deleteMany({ where: { expiresAt: { lt: new Date() } } })
   await db.rateBucket.deleteMany({ where: { expiresAt: { lt: new Date() } } })
   await db.authorizationCode.deleteMany({ where: { expiresAt: { lt: new Date() } } })
   await db.refreshToken.deleteMany({ where: { expiresAt: { lt: new Date() } } })
   if (failures.length) throw new Error('Reconciliation failed for ' + failures.join(', '))
 }
 main()
-  .catch((e) => {
-    console.error(e.message)
+  .catch(() => {
+    console.error('Billing reconciliation failed')
     process.exitCode = 1
   })
   .finally(() => db.$disconnect())

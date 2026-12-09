@@ -29,17 +29,19 @@ services:
     startCommand: npm start
     domains:
       - garagetraining.net
-    healthCheckPath: /
+    healthCheckPath: /api/health
     envVars:
       - fromGroup: performance-settings
       - key: DATABASE_URL
         fromDatabase: {name: performance-db, property: connectionString}
       - key: APP_URL
-        value: https://garagetraining.net
+        sync: false
       - key: AUTH_URL
-        value: https://garagetraining.net
+        sync: false
       - key: AUTH_SECRET
-        generateValue: true
+        sync: false
+      - key: STAGING_MODE
+        sync: false
       - key: ADMIN_EMAILS
         sync: false
       - key: AUTH_RESEND_KEY
@@ -49,6 +51,8 @@ services:
       - key: OIDC_PRIVATE_KEY
         sync: false
       - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
         sync: false
       - key: STRIPE_PRICE_THROWING_MONTH
         sync: false
@@ -64,6 +68,16 @@ services:
         sync: false
       - key: COACH_DB_URL
         sync: false
+      - key: COACH_SIGNING_SECRET
+        sync: false
+      - key: INVITE_API_TOKEN
+        sync: false
+      - key: COACH_DB_API_URL
+        sync: false
+      - key: COACH_DB_PROVISIONING_SECRET
+        sync: false
+      - key: TRAINING_WEBHOOK_SECRET
+        sync: false
 
   - type: cron
     name: performance-reconcile
@@ -77,6 +91,10 @@ services:
         fromDatabase: {name: performance-db, property: connectionString}
       - key: APP_URL
         fromService: {name: performance-web, type: web, envVarKey: APP_URL}
+      - key: STAGING_MODE
+        fromService: {name: performance-web, type: web, envVarKey: STAGING_MODE}
+      - key: TRAINING_WEBHOOK_SECRET
+        fromService: {name: performance-web, type: web, envVarKey: TRAINING_WEBHOOK_SECRET}
       - key: STRIPE_SECRET_KEY
         fromService: {name: performance-web, type: web, envVarKey: STRIPE_SECRET_KEY}
       - key: STRIPE_PRICE_THROWING_MONTH
@@ -97,3 +115,9 @@ services:
         fromService: {name: performance-web, type: web, envVarKey: STRIPE_PRICE_TRAINING_MONTH}
       - key: COACH_DB_URL
         fromService: {name: performance-web, type: web, envVarKey: COACH_DB_URL}
+      - key: COACH_DB_API_URL
+        fromService: {name: performance-web, type: web, envVarKey: COACH_DB_API_URL}
+      - key: COACH_DB_PROVISIONING_SECRET
+        fromService: {name: performance-web, type: web, envVarKey: COACH_DB_PROVISIONING_SECRET}
+      - key: ADMIN_EMAILS
+        fromService: {name: performance-web, type: web, envVarKey: ADMIN_EMAILS}

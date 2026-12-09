@@ -10,7 +10,7 @@ const config = {
       },
     ]
   },
-  logging: { incomingRequests: { ignore: [/^\/api\/auth\/callback\//] } },
+  logging: { incomingRequests: { ignore: [/^\/api\/auth\/callback\//, /^\/oauth\/authorize/, /^\/signin(?:\/|\?|$)/] } },
   poweredByHeader: false,
   devIndicators: false,
   experimental: { cpus: 2 },

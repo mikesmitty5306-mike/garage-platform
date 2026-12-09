@@ -1,74 +1,40 @@
 import NextAuth from 'next-auth'
 import Google from 'next-auth/providers/google'
-import Resend from 'next-auth/providers/resend'
 import { PrismaAdapter } from '@auth/prisma-adapter'
-import { cookies } from 'next/headers'
 import { db } from './lib/db'
-import { mockMode } from './lib/config'
-import { rateLimit } from './lib/security'
+import { mockMode, secureCookies } from './lib/config'
+import { syncAdmin } from './lib/admin'
+import { sessionSeconds } from './lib/email-signin'
 
-import { signInEmail } from './content/email'
-import { sendEmail } from './lib/email'
-
-const email = Resend({
-  apiKey: process.env.AUTH_RESEND_KEY || 'unconfigured',
-  from: process.env.EMAIL_FROM || 'access@example.test',
-  maxAge: 600,
-  ...(mockMode()
-    ? {
-        async sendVerificationRequest({ identifier, url }: { identifier: string; url: string }) {
-          if (!identifier.endsWith('@example.test'))
-            throw new Error('Use an example.test address in local mode')
-          ;(await cookies()).set('local-mail', url, {
-            httpOnly: true,
-            sameSite: 'strict',
-            path: '/signin/inbox',
-            maxAge: 600,
-          })
-        },
-      }
-    : {
-        async sendVerificationRequest({ identifier, url }: { identifier: string; url: string }) {
-          await sendEmail(identifier, signInEmail(url))
-        },
-      }),
-})
 export const googleEnabled = Boolean(
   !mockMode() && process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET,
 )
 export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: PrismaAdapter(db),
-  session: { strategy: 'database' },
+  session: { strategy: 'database', maxAge: sessionSeconds },
   trustHost: true,
-  providers: [email, ...(googleEnabled ? [Google] : [])],
-  pages: { signIn: '/signin', verifyRequest: '/signin/inbox', error: '/signin/error' },
+  useSecureCookies: secureCookies(),
+  providers: googleEnabled ? [Google] : [],
+  pages: { signIn: '/signin', error: '/signin/error' },
+  logger: {
+    error() {
+      console.error('Authentication request failed')
+    },
+  },
   callbacks: {
-    async signIn({ user, email, account, profile }) {
-      if (account?.provider === 'google' && profile?.email_verified !== true) return false
-      if (email?.verificationRequest)
-        return (
-          !!user.email &&
-          (!mockMode() || user.email.endsWith('@example.test')) &&
-          rateLimit('email:' + user.email.toLowerCase(), 8, 600)
-        )
-      return true
+    signIn({ account, profile }) {
+      return account?.provider === 'google' && profile?.email_verified === true
     },
     session({ session, user }) {
-      session.user.id = user.id
-      return session
+      return {
+        expires: session.expires,
+        user: { id: user.id, email: user.email, name: user.name, image: user.image },
+      }
     },
   },
   events: {
     async signIn({ user }) {
-      const admins = (process.env.ADMIN_EMAILS || '')
-        .toLowerCase()
-        .split(',')
-        .map((s) => s.trim())
-      if (user.email && admins.includes(user.email.toLowerCase()))
-        await db.user.updateMany({
-          where: { id: user.id, NOT: { roles: { has: 'admin' } } },
-          data: { roles: { push: 'admin' } },
-        })
+      if (user.id && user.email) await syncAdmin(db, user.id, user.email)
     },
   },
 })

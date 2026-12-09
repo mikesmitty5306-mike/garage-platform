@@ -1,30 +1,24 @@
 'use server'
+import { adminTestEmail, signInEmail } from '@/content/email'
+import { sendEmail } from '@/lib/email'
 import { confirmCoachAccess } from '@/lib/coach-access'
 import { saveIntake } from '@/lib/intake'
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
-import { AuthError } from 'next-auth'
+import { challengeSeconds, issueChallenge, redeemChallenge } from '@/lib/email-signin'
 import { signIn, signOut, googleEnabled } from '@/auth'
 import { checkForm, requireUser, adminUser } from '@/lib/session'
 import { db } from '@/lib/db'
 import { products } from '@/products.config'
-import { rateLimit, localReturn } from '@/lib/security'
+import { rateLimit, localReturn, peerAddress } from '@/lib/security'
 import { checkout, portal, mockPurchase, purchasable, checkoutReturn } from '@/lib/billing'
 import { manualGrant } from '@/lib/entitlements'
 import { enqueue, drain } from '@/lib/outbox'
-import { mockMode } from '@/lib/config'
+import { mockMode, secureCookies } from '@/lib/config'
 const field = (f: FormData, k: string) => String(f.get(k) || '').trim()
 export async function login(f: FormData) {
   await checkForm()
-  if (
-    !(await rateLimit(
-      'login:' + ((await headers()).get('x-forwarded-for')?.split(',').at(-1) || 'local'),
-      30,
-      60,
-    ))
-  )
-    redirect('/signin/error')
   const email = field(f, 'email').toLowerCase(),
     next = localReturn(f.get('next'))
   if (
@@ -33,12 +27,51 @@ export async function login(f: FormData) {
     (mockMode() && !email.endsWith('@example.test'))
   )
     redirect('/signin?error=email&next=' + encodeURIComponent(next))
-  try {
-    await signIn('resend', { email, redirectTo: next })
-  } catch (e) {
-    if (e instanceof AuthError) redirect('/signin/error')
-    throw e
+  const challenge = await issueChallenge(email, next, peerAddress(await headers()))
+  if (!challenge) redirect('/signin/error?reason=limit')
+  const jar = await cookies()
+  const options = {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    path: '/signin/inbox',
+    secure: secureCookies(),
+    maxAge: challengeSeconds,
   }
+  if (mockMode()) {
+    jar.set('local-mail', JSON.stringify(challenge), options)
+  } else {
+    try {
+      await sendEmail(email, signInEmail(challenge.url, challenge.code))
+    } catch {
+      redirect('/signin/error?reason=delivery')
+    }
+  }
+  jar.set('signin-request', challenge.id, options)
+  redirect('/signin/inbox?id=' + challenge.id)
+}
+export async function confirmSignIn(f: FormData) {
+  await checkForm()
+  const method = f.has('code') ? 'code' : 'link'
+  const id = field(f, 'id')
+  const result = await redeemChallenge(id, method, field(f, method), peerAddress(await headers()))
+  if (!result.session) {
+    if (result.error === 'incorrect')
+      redirect('/signin/inbox?error=incorrect&id=' + encodeURIComponent(id))
+    redirect('/signin/error?reason=' + result.error)
+  }
+  const secure = secureCookies()
+  ;(await cookies()).set(
+    (secure ? '__Secure-' : '') + 'authjs.session-token',
+    result.session.sessionToken,
+    {
+      httpOnly: true,
+      path: '/',
+      sameSite: 'lax',
+      secure,
+      expires: result.session.expires,
+    },
+  )
+  redirect(result.next)
 }
 export async function googleLogin(f: FormData) {
   await checkForm()
@@ -183,5 +216,30 @@ export async function confirmDatabaseAccount(f: FormData) {
   if (saved) await drain()
   revalidatePath('/admin')
   revalidatePath('/dashboard')
-  redirect(saved ? '/admin#coach-database' : '/admin?notice=task-changed#coach-database')
+  revalidatePath('/admin/coach-database')
+  if (!saved) redirect('/admin?notice=task-changed#coach-database')
+  if (field(f, 'view') !== 'accounts') redirect('/admin#coach-database')
+}
+
+export async function sendAdminTestEmail() {
+  await checkForm()
+  const admin = await adminUser()
+  if (mockMode()) redirect('/admin?notice=email-demo#email')
+  try {
+    await sendEmail(admin.email, adminTestEmail())
+  } catch {
+    redirect('/admin?notice=email-failed#email')
+  }
+  redirect('/admin?notice=email-sent#email')
+}
+
+export async function reviewIntake(f: FormData) {
+  await checkForm()
+  await adminUser()
+  await db.coachingIntake.updateMany({
+    where: { subscriptionId: field(f, 'subscriptionId'), reviewedAt: null },
+    data: { reviewedAt: new Date() },
+  })
+  revalidatePath('/admin/intakes')
+  revalidatePath('/admin')
 }

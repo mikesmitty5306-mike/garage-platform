@@ -94,7 +94,9 @@ A billing source owns verification of its evidence. Write its verified subscript
 
 ## Coach Database access
 
-Coach Database uses the managed-access connector. An effective grant queues a provision task and email to `COACH_INTAKE_EMAIL`. Staff send the invitation in the external database and confirm **Account created** in Admin. The platform emails the customer the `COACH_DB_URL` and displays the dashboard link. Access stays available while Stripe retries a failed payment. When the last grant ends, the link disappears, staff receive a removal task and email, and **Account removed** closes the task. Each transition and email result is recorded in the audit log.
+With both `COACH_DB_API_URL` and `COACH_DB_PROVISIONING_SECRET` configured, Coach Database uses the invite-api connector. It signs each grant and revoke with HMAC-SHA256 and reuses the same event ID across retries. Successful grants activate access and queue a customer email. Successful removals are marked revoked. After five failed attempts, Admin shows a manual task and the outbox alerts `ADMIN_EMAILS`.
+
+With either setting absent, Coach Database uses the managed-access connector. An effective grant queues a provision task and email to `COACH_INTAKE_EMAIL`. Staff send the invitation in the external database and confirm **Account created** in Admin. The platform emails the customer the `COACH_DB_URL` and displays the dashboard link. Access stays available while Stripe retries a failed payment. When the last grant ends, the link disappears, staff receive a removal task and email, and **Account removed** closes the task. Each transition and email result is recorded in the audit log.
 
 Organization integrations should call `setMembership(tx, userId, orgId, member)` when assigning or removing a seat. This updates inherited access, connector provisioning and app notifications. Apply team-management authorization before invoking this internal service.
 

@@ -49,7 +49,7 @@ export default async function Dashboard({
               <ProductPhoto product={p} />
               <h3>{p.name}</h3>
               <p>{p.description}</p>
-              {p.connector === 'managed-access' && coachAccess?.status !== 'active' ? (
+              {p.key === 'coach-db' && coachAccess?.status !== 'active' ? (
                 <p>Access being set up. You will receive an invitation by email.</p>
               ) : (
                 <ActionLink href={p.destination}>Open {p.name}</ActionLink>
@@ -83,6 +83,7 @@ export default async function Dashboard({
                     {s.userId === u.id &&
                       products.some((p) => p.key === s.productKey && p.kind === 'coaching') &&
                       ['active', 'trialing'].includes(s.status) &&
+                      (!s.currentPeriodEnd || s.currentPeriodEnd > new Date()) &&
                       (s.intake ? (
                         <p>Intake submitted</p>
                       ) : (
@@ -95,8 +96,17 @@ export default async function Dashboard({
                   </td>
                   <td>{s.source}</td>
                   <td>
-                    {s.status}
-                    {s.cancelAtPeriodEnd ? ' · ends at period close' : ''}
+                    {s.cancelAtPeriodEnd && s.currentPeriodEnd && s.currentPeriodEnd <= new Date()
+                      ? 'Ended'
+                      : {
+                          past_due: 'Payment failed. Check your payment method.',
+                          incomplete: 'Payment incomplete',
+                          unpaid: 'Unpaid',
+                          canceled: 'Ended',
+                        }[s.status] || s.status}
+                    {s.cancelAtPeriodEnd && (!s.currentPeriodEnd || s.currentPeriodEnd > new Date())
+                      ? ' · ends at period close'
+                      : ''}
                   </td>
                   <td>{s.currentPeriodEnd?.toISOString().slice(0, 10) || 'No expiry'}</td>
                 </tr>
@@ -108,9 +118,16 @@ export default async function Dashboard({
         <p>No subscriptions yet.</p>
       )}
       {(u.stripeCustomerId || mockMode()) && (
-        <form action={manageBilling}>
-          <button className="btn secondary">Manage billing</button>
-        </form>
+        <div className="account-nav">
+          {/* The portal redirects to Stripe and needs a full browser navigation. */}
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+          <a className="textlink" href="/billing/history">
+            Billing history
+          </a>
+          <form action={manageBilling}>
+            <button className="btn secondary">Manage billing</button>
+          </form>
+        </div>
       )}
     </Shell>
   )

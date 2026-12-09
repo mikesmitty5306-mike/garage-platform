@@ -1,3 +1,5 @@
+import { fakeCoachApi } from './fixtures/coach-api'
+import { coachConnector } from '../src/connectors'
 import { expect, test, vi } from 'vitest'
 import { db } from '../src/lib/db'
 import { confirmCoachAccess } from '../src/lib/coach-access'
@@ -100,6 +102,121 @@ test('managed invitations, retries, terminal failure, removal and resubscription
     ).toBe(2)
   } finally {
     mail.mockRestore()
+    vi.unstubAllEnvs()
+  }
+})
+
+test('automated access retries the same event, notifies the customer, and escalates exhausted jobs', async () => {
+  await drain()
+  const admin = await db.user.findUniqueOrThrow({ where: { email: 'admin@example.test' } })
+  const user = await db.user.create({ data: { name: 'André', email: 'coach+api@example.test' } })
+  const where = { userId: user.id }
+  const state = () => db.coachDatabaseAccess.findUniqueOrThrow({ where })
+  const change = (status: string) =>
+    db.$transaction((tx) =>
+      recordSubscription(tx, 'stripe', {
+        externalId: 'api-cycle',
+        subject: where,
+        productKey: 'coach-db',
+        status,
+        currentPeriodEnd: null,
+      }),
+    )
+  const server = fakeCoachApi('fixture')
+  const mail: { to: string | string[]; text: string }[] = []
+  vi.stubEnv('PLATFORM_LOCAL', '0')
+  vi.stubEnv('COACH_DB_URL', 'https://coach.example.test')
+  vi.stubEnv('COACH_DB_API_URL', 'https://coach.example.test')
+  vi.stubEnv('COACH_DB_PROVISIONING_SECRET', 'fixture')
+  vi.stubEnv('ADMIN_EMAILS', admin.email)
+  vi.stubEnv('EMAIL_FROM', 'office@example.test')
+  vi.stubEnv('AUTH_RESEND_KEY', 'mock')
+  const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    if (String(input) === 'https://api.resend.com/emails') {
+      mail.push(JSON.parse(String(init?.body)))
+      return new Response()
+    }
+    return server.fetch(input, init)
+  })
+  async function retry(revision: string) {
+    await db.delivery.updateMany({
+      where: { target: 'coach-db-api', payload: { path: ['revision'], equals: revision } },
+      data: { nextAttempt: new Date(0) },
+    })
+    await drain()
+  }
+  try {
+    await change('active')
+    await change('canceled')
+    await change('active')
+    const queued = await state()
+    expect(queued).toMatchObject({ status: 'granting', connectorMode: 'invite-api' })
+    await expect(coachConnector().open(user)).rejects.toThrow('Access required')
+    server.fail = true
+    await drain()
+    expect((await state()).lastResult).toContain('503')
+    const waiting = await db.delivery.findFirstOrThrow({
+      where: { target: 'coach-db-api', payload: { path: ['revision'], equals: queued.revision } },
+    })
+    expect(waiting.attempts).toBe(1)
+    expect(waiting.nextAttempt.getTime()).toBeGreaterThan(Date.now())
+    await drain()
+    expect(server.calls).toHaveLength(1)
+    expect(mail).toHaveLength(0)
+    expect(await confirmCoachAccess(admin.id, user.id, queued.revision, 'created')).toBe(false)
+    server.fail = false
+    await retry(queued.revision)
+    expect(server.calls.map((call) => call.body.event_id)).toEqual([
+      queued.revision,
+      queued.revision,
+    ])
+    expect(await state()).toMatchObject({ status: 'active', lastResult: 'Grant succeeded' })
+    expect(await coachConnector().open(user)).toContain('coach.example.test')
+    await drain()
+    expect(mail).toEqual([
+      expect.objectContaining({
+        to: user.email,
+        text: expect.stringContaining('invitation is on its way'),
+      }),
+    ])
+
+    await change('canceled')
+    await drain()
+    expect(await state()).toMatchObject({ status: 'revoked', lastResult: 'Revoke succeeded' })
+    expect(await coachConnector().status(user)).toBe(false)
+    await change('active')
+    server.fail = true
+    for (const operation of ['grant', 'revoke']) {
+      const { revision } = await state()
+      for (let n = 0; n < 5; n++) await retry(revision)
+      const task = await state()
+      expect(task.status).toBe(operation === 'grant' ? 'pending' : 'to_remove')
+      expect(task.lastResult).toContain('attempt 5')
+      expect(
+        await db.delivery.findFirst({
+          where: { failedAt: { not: null }, payload: { path: ['revision'], equals: revision } },
+        }),
+      ).toMatchObject({ attempts: 5 })
+      await change(operation === 'grant' ? 'active' : 'canceled')
+      await retry(revision)
+      expect(server.calls.filter((call) => call.body.event_id === revision)).toHaveLength(5)
+      expect(mail.at(-1)).toMatchObject({
+        to: [admin.email],
+        text: expect.stringContaining(user.email),
+      })
+      expect(
+        await confirmCoachAccess(
+          admin.id,
+          user.id,
+          task.revision,
+          operation === 'grant' ? 'created' : 'removed',
+        ),
+      ).toBe(true)
+      if (operation === 'grant') await change('canceled')
+    }
+    expect((await state()).status).toBe('revoked')
+  } finally {
+    transport.mockRestore()
     vi.unstubAllEnvs()
   }
 })

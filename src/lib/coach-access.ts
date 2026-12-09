@@ -1,8 +1,9 @@
+import { effectiveRoles } from './admin'
 import { randomUUID } from 'node:crypto'
 import type { CoachAccessStatus } from '@prisma/client'
 import { db, type Tx } from './db'
 import { lock, userProducts } from './entitlements'
-import { required, origin, mockMode } from './config'
+import { required, origin, mockMode, coachConnectorMode } from './config'
 
 export function coachDatabaseUrl() {
   const url = new URL(mockMode() ? origin() + '/demo/database' : required('COACH_DB_URL'))
@@ -11,41 +12,75 @@ export function coachDatabaseUrl() {
   return url.href
 }
 
-async function recordState(tx: Tx, userId: string, status: CoachAccessStatus, actor?: string) {
+// All access transitions and their follow-up deliveries commit under the user's entitlement lock.
+export async function recordCoachState(
+  tx: Tx,
+  userId: string,
+  status: CoachAccessStatus,
+  connectorMode: string,
+  action: string,
+  lastResult: string,
+  actor?: string,
+) {
   const revision = randomUUID()
+  const state = { status, revision, connectorMode, lastResult }
   await tx.coachDatabaseAccess.upsert({
     where: { userId },
-    create: { userId, status, revision },
-    update: { status, revision },
+    create: { userId, ...state },
+    update: state,
   })
-  const action = { pending: 'provision', active: 'account_created', to_remove: 'to_remove' }[status]
-  const user = await tx.user.findUniqueOrThrow({
-    where: { id: userId },
-    select: { email: true, name: true },
-  })
-  const delivery = await tx.delivery.create({
-    data: {
-      target: 'coach-db-email',
-      kind: action,
-      payload: { userId, revision, status, ...user },
-    },
-  })
+  let deliveryId: string | undefined
+  if (status !== 'revoked') {
+    const user = await tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { email: true, name: true },
+    })
+    const delivery = await tx.delivery.create({
+      data: {
+        target: status === 'granting' || status === 'revoking' ? 'coach-db-api' : 'coach-db-email',
+        kind: action,
+        payload: { userId, revision, status, ...user },
+      },
+    })
+    deliveryId = delivery.id
+  }
   await tx.auditLog.create({
     data: {
       action: 'coach-db.' + action,
       subject: userId,
-      detail: JSON.stringify({ actor, revision, deliveryId: delivery.id }),
+      detail: JSON.stringify({ actor, revision, deliveryId }),
     },
   })
 }
 
-// Caller holds the effective entitlement lock for this user.
 export async function syncCoachAccess(tx: Tx, userId: string, entitled: boolean, ended = false) {
   const access = await tx.coachDatabaseAccess.findUnique({ where: { userId } })
-  if (entitled && (!access || access.status === 'to_remove'))
-    await recordState(tx, userId, 'pending')
-  if (!entitled && (access || ended) && access?.status !== 'to_remove')
-    await recordState(tx, userId, 'to_remove')
+  const mode = coachConnectorMode()
+  if (access) {
+    const granting = ['active', 'granting', 'pending'].includes(access.status)
+    const unfinished = !['active', 'revoked'].includes(access.status)
+    if (granting === entitled && !(unfinished && access.connectorMode !== mode)) return
+  } else if (!entitled && !ended) return
+  if (mode === 'invite-api') {
+    const operation = entitled ? 'grant' : 'revoke'
+    await recordCoachState(
+      tx,
+      userId,
+      entitled ? 'granting' : 'revoking',
+      mode,
+      operation,
+      'Queued for ' + operation,
+    )
+  } else {
+    await recordCoachState(
+      tx,
+      userId,
+      entitled ? 'pending' : 'to_remove',
+      mode,
+      entitled ? 'provision' : 'to_remove',
+      entitled ? 'Invitation requested' : 'Removal requested',
+    )
+  }
 }
 
 export async function coachEntitled(tx: Tx, userId: string) {
@@ -70,14 +105,34 @@ export async function confirmCoachAccess(
 ) {
   return db.$transaction(async (tx) => {
     const admin = await tx.user.findUniqueOrThrow({ where: { id: actor } })
-    if (!admin.roles.includes('admin')) throw new Error('Administrator required')
+    if (!effectiveRoles(admin).includes('admin')) throw new Error('Administrator required')
     await lockCoachAccess(tx, userId)
     const access = await tx.coachDatabaseAccess.findUnique({ where: { userId } })
     if (!access || access.revision !== revision) return false
     const entitled = await coachEntitled(tx, userId)
     if (operation === 'created' && access.status === 'pending' && entitled) {
-      await recordState(tx, userId, 'active', actor)
+      await recordCoachState(
+        tx,
+        userId,
+        'active',
+        access.connectorMode,
+        'account_created',
+        'Admin confirmed account creation',
+        actor,
+      )
     } else if (operation === 'removed' && access.status === 'to_remove' && !entitled) {
+      if (access.connectorMode === 'invite-api') {
+        await recordCoachState(
+          tx,
+          userId,
+          'revoked',
+          access.connectorMode,
+          'account_removed',
+          'Admin confirmed removal',
+          actor,
+        )
+        return true
+      }
       await tx.coachDatabaseAccess.delete({ where: { userId } })
       await tx.auditLog.create({
         data: {

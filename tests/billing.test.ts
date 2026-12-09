@@ -45,7 +45,9 @@ function fixture(type: string, id = 'evt_' + ++sequence) {
     ? { parent: { subscription_details: { subscription: sub.id } } }
     : type.startsWith('checkout.')
       ? { subscription: sub.id, client_reference_id: userId }
-      : sub
+      : type === 'charge.refunded'
+        ? { id: 'ch_refunded', refunded: true, customer: sub.customer }
+        : sub
   const payload = JSON.stringify({ id, type, data: { object } })
   const header = stripe.webhooks.generateTestHeaderString({ payload, secret })
   return { payload, header, id }
@@ -194,4 +196,27 @@ test('Stripe coaching checkout returns to intake and rejects retired annual offe
   } finally {
     vi.unstubAllEnvs()
   }
+})
+
+test('a refund appears in the webhook log without canceling the subscription', async () => {
+  const event = fixture('charge.refunded')
+  const reads = retrieve.mock.calls.length
+  await send(event)
+  expect(await db.webhookEvent.findUnique({ where: { id: event.id } })).toMatchObject({
+    type: 'charge.refunded',
+  })
+  expect(retrieve.mock.calls.length).toBe(reads)
+})
+
+test('an old Stripe signature is rejected before fetching or persisting an event', async () => {
+  const e = fixture('invoice.paid')
+  const stale = stripe.webhooks.generateTestHeaderString({
+    payload: e.payload,
+    secret,
+    timestamp: Math.floor(Date.now() / 1000) - 600,
+  })
+  const calls = retrieve.mock.calls.length
+  await expect(handleStripe(e.payload, stale, stripe, secret)).rejects.toThrow()
+  expect(retrieve.mock.calls.length).toBe(calls)
+  expect(await db.webhookEvent.count({ where: { id: e.id } })).toBe(0)
 })

@@ -1,13 +1,18 @@
+import { randomUUID } from 'node:crypto'
 import Stripe from 'stripe'
 import type { User } from '@prisma/client'
 import { db, type Tx } from './db'
 import { required, origin, mockMode } from './config'
-import { lock, subscriptionSources } from './entitlements'
+import { billingNotice, queueCustomerMail } from './customer-mail'
+import { lock, subscriptionSources, type SubscriptionInput } from './entitlements'
 import { drain } from './outbox'
 import { products, plansFor } from '../products.config'
 
 export function stripeClient() {
-  return new Stripe(required('STRIPE_SECRET_KEY'), { timeout: 8000, maxNetworkRetries: 1 })
+  const key = required('STRIPE_SECRET_KEY')
+  if (process.env.STAGING_MODE === 'true' && !key.startsWith('sk_test_'))
+    throw new Error('STRIPE_SECRET_KEY must start with sk_test_ in staging')
+  return new Stripe(key, { timeout: 8000, maxNetworkRetries: 1 })
 }
 export function purchasable(planId: string) {
   const plan = products
@@ -30,6 +35,11 @@ export async function checkout(user: User, planId: string, provider?: Stripe) {
       productKey: plan.productKey,
       source: 'stripe',
       status: { in: ['active', 'trialing', 'past_due'] },
+      OR: [
+        { cancelAtPeriodEnd: false },
+        { currentPeriodEnd: null },
+        { currentPeriodEnd: { gt: new Date() } },
+      ],
     },
   })
   if (existing) return portal(user, provider)
@@ -103,6 +113,15 @@ export function subscriptionId(event: Stripe.Event) {
       return null
   }
 }
+async function writeBilling(tx: Tx, input: SubscriptionInput) {
+  await lock(tx, 'stripe/' + input.externalId)
+  const where = { source_externalId: { source: 'stripe' as const, externalId: input.externalId } }
+  const previous = await tx.subscription.findUnique({ where })
+  await subscriptionSources.stripe.write(tx, input)
+  const current = await tx.subscription.findUniqueOrThrow({ where })
+  const notice = billingNotice(previous, current)
+  if (notice) await queueCustomerMail(tx, current, notice)
+}
 export async function syncStripe(tx: Tx, sub: Stripe.Subscription) {
   const customer = ref(sub.customer)
   if (!customer) throw new Error('Missing subscription customer')
@@ -125,7 +144,7 @@ export async function syncStripe(tx: Tx, sub: Stripe.Subscription) {
     }))
   if (!plan || sub.items.data.length !== 1)
     throw new Error('Unsupported subscription items or unknown Stripe price')
-  await subscriptionSources.stripe.write(tx, {
+  await writeBilling(tx, {
     externalId: sub.id,
     subject,
     productKey: plan.productKey,
@@ -136,6 +155,7 @@ export async function syncStripe(tx: Tx, sub: Stripe.Subscription) {
   })
 }
 export async function handleStripe(raw: string, signature: string, stripe: Stripe, secret: string) {
+  if (secret === 'REPLACE-AFTER-WEBHOOK') throw new Error('Configure STRIPE_WEBHOOK_SECRET')
   const event = stripe.webhooks.constructEvent(raw, signature, secret)
   const id = subscriptionId(event)
   await db.$transaction(
@@ -160,9 +180,19 @@ export async function mockPurchase(userId: string, planId: string, cancel = fals
   const plan = cancel ? await db.plan.findUnique({ where: { id: planId } }) : purchasable(planId)
   if (!plan) throw new Error('Unknown plan')
   await db.$transaction(async (tx) => {
-    await subscriptionSources.stripe.write(tx, {
+    await lock(tx, 'demo/' + userId + '/' + plan.productKey)
+    const current = await tx.subscription.findFirst({
+      where: {
+        userId,
+        productKey: plan.productKey,
+        source: 'stripe',
+        status: { in: ['active', 'past_due', 'trialing'] },
+      },
+    })
+    if (cancel ? !current : current) return
+    await writeBilling(tx, {
       subject: { userId },
-      externalId: 'demo-' + userId + '-' + plan.productKey,
+      externalId: current?.externalId || 'demo-' + randomUUID(),
       productKey: plan.productKey,
       planId: plan.id,
       status: cancel ? 'canceled' : 'active',

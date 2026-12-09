@@ -14,13 +14,14 @@
     "dev": "node scripts/local.mjs dev",
     "build": "next build",
     "start": "next start",
-    "preflight": "npm run lint && npm run typecheck && npm run build && npm test",
+    "preflight": "node --import tsx scripts/preflight.ts && npm run lint && npm run typecheck && npm run build && npm test",
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "node scripts/local.mjs test",
     "seed": "tsx scripts/seed.ts",
     "reconcile": "tsx scripts/reconcile.ts",
     "stripe-setup": "tsx scripts/stripe-setup.ts",
+    "render-env": "node --import tsx scripts/render-env.ts",
     "db:deploy": "prisma migrate deploy && npm run seed",
     "stub": "node examples/training-app-stub/server.mjs",
     "register-client": "tsx scripts/register-client.ts"
@@ -43,19 +44,24 @@
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3",
+    "@types/jsdom": "^21.1.7",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "autoprefixer": "^10",
+    "axe-core": "^4.14.1",
     "cheerio": "^1.0.0",
     "eslint": "^9",
     "eslint-config-next": "^15.5.0",
+    "js-yaml": "^4.3.3",
+    "jsdom": "^26.1.0",
     "playwright-core": "^1.55.0",
     "postcss": "^8",
     "prettier": "^3.10.2",
     "tailwindcss": "^3.4.17",
     "typescript": "~5.9.0",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.12"
   },
   "overrides": {
     "next": {

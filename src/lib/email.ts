@@ -1,7 +1,7 @@
 import { required } from './config'
 
 export async function sendEmail(
-  to: string,
+  to: string | string[],
   message: { subject: string; text: string },
   deliveryId?: string,
 ) {

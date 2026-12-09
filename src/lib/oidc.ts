@@ -1,3 +1,4 @@
+import { effectiveRoles } from './admin'
 import { randomBytes, createHash, timingSafeEqual, createPublicKey } from 'node:crypto'
 import { SignJWT, importPKCS8, exportJWK, calculateJwkThumbprint, jwtVerify } from 'jose'
 import type { User } from '@prisma/client'
@@ -83,7 +84,7 @@ async function claims(user: User, scope: string, tx: Tx) {
   return {
     sub: user.id,
     ...(granted.includes('email') ? { email: user.email } : {}),
-    ...(granted.includes('profile') ? { roles: user.roles } : {}),
+    ...(granted.includes('profile') ? { roles: effectiveRoles(user) } : {}),
     ...(granted.includes('entitlements')
       ? {
           entitlements: (await userProducts(user.id, tx))

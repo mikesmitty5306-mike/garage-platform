@@ -242,6 +242,7 @@ model Delivery {
   attempts    Int       @default(0)
   nextAttempt DateTime  @default(now())
   deliveredAt DateTime?
+  failedAt    DateTime?
   lastError   String?
 
   @@index([deliveredAt, nextAttempt])
@@ -263,6 +264,7 @@ model CoachingIntake {
   goals          String
   injuries       String
   availability   String
+  reviewedAt     DateTime?
   createdAt      DateTime     @default(now())
 
   @@index([createdAt])
@@ -272,6 +274,9 @@ enum CoachAccessStatus {
   pending
   active
   to_remove
+  granting
+  revoking
+  revoked
 }
 
 model CoachDatabaseAccess {
@@ -279,4 +284,19 @@ model CoachDatabaseAccess {
   user     User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   status   CoachAccessStatus
   revision String
+  connectorMode String @default("managed-access")
+  lastResult String?
+}
+
+model SignInChallenge {
+  id        String   @id
+  email     String
+  next      String
+  linkHash  String
+  codeHash  String
+  attempts  Int      @default(0)
+  expiresAt DateTime
+  usedAt    DateTime?
+
+  @@index([expiresAt])
 }

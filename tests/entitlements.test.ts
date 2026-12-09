@@ -6,6 +6,7 @@ import { beforeAll, afterAll, test, expect } from 'vitest'
 import { db } from '../src/lib/db'
 import {
   recordSubscription,
+  expireCoachAccess,
   userProducts,
   manualGrant,
   subscriptionSources,
@@ -157,4 +158,34 @@ test('membership changes publish effective access from existing team grants', as
       where: { action: 'entitlement.revoked', subject: userId, detail: 'coach-db' },
     }),
   ).toBe(1)
+})
+
+test('a scheduled Coach Database cancellation bounds retry access and queues removal at period end', async () => {
+  const u = await db.user.create({ data: { email: randomUUID() + '@example.test' } })
+  const write = (end: Date) =>
+    db.$transaction((tx) =>
+      recordSubscription(tx, 'stripe', {
+        subject: { userId: u.id },
+        productKey: 'coach-db',
+        externalId: 'period-end-retry',
+        status: 'past_due',
+        cancelAtPeriodEnd: true,
+        currentPeriodEnd: end,
+      }),
+    )
+  await write(future)
+  expect((await userProducts(u.id))[0]).toMatchObject({ active: true, expiresAt: future })
+  // Advance the persisted deadlines while the last Stripe snapshot still says past due.
+  await db.subscription.update({
+    where: { source_externalId: { source: 'stripe', externalId: 'period-end-retry' } },
+    data: { currentPeriodEnd: new Date(0) },
+  })
+  await db.entitlement.updateMany({ where: { userId: u.id }, data: { expiresAt: new Date(0) } })
+  expect((await userProducts(u.id))[0].active).toBe(false)
+  await expireCoachAccess()
+  await expireCoachAccess()
+  expect((await userProducts(u.id))[0].active).toBe(false)
+  expect((await db.coachDatabaseAccess.findUniqueOrThrow({ where: { userId: u.id } })).status).toBe(
+    'to_remove',
+  )
 })

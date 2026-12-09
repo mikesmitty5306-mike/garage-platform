@@ -10,6 +10,9 @@ async function main() {
   const existing = await db.user.findMany({
     where: {
       OR: [
+        {
+          coachDatabaseAccess: { status: { in: ['pending', 'to_remove', 'granting', 'revoking'] } },
+        },
         { entitlements: { some: { productKey: 'coach-db', active: true } } },
         {
           memberships: {
@@ -58,8 +61,8 @@ async function main() {
     await manualGrant(admin.id, { userId: coach.id }, 'coach-db', null)
 }
 main()
-  .catch((e) => {
-    console.error(e)
+  .catch(() => {
+    console.error('Database seed failed')
     process.exitCode = 1
   })
   .finally(() => db.$disconnect())

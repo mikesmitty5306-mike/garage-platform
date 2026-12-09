@@ -1,3 +1,4 @@
+import { effectiveRoles } from './admin'
 import type { Entitlement, Source } from '@prisma/client'
 import { db, type Tx } from './db'
 import { syncCoachAccess } from './coach-access'
@@ -96,6 +97,8 @@ export async function recompute(tx: Tx, subject: Subject, productKey: string) {
     const rows = subscriptions.filter((s) => s.source === source)
     if (!rows.length && !existing.some((r) => r.source === source)) continue
     const active = rows.filter((s) => {
+      if (s.cancelAtPeriodEnd && s.currentPeriodEnd && s.currentPeriodEnd <= new Date())
+        return false
       if (s.status === 'past_due')
         return (
           (productKey === 'coach-db' && source === 'stripe') ||
@@ -110,7 +113,9 @@ export async function recompute(tx: Tx, subject: Subject, productKey: string) {
       active: !!active.length,
       expiresAt: validEnd(
         (active.length ? active : rows).map((s) =>
-          s.status === 'past_due' && active.length ? null : s.currentPeriodEnd,
+          s.status === 'past_due' && !s.cancelAtPeriodEnd && active.length
+            ? null
+            : s.currentPeriodEnd,
         ),
       ),
     }
@@ -126,6 +131,19 @@ export async function recompute(tx: Tx, subject: Subject, productKey: string) {
     )
     if (active !== before.get(userId)) await publishChange(tx, userId, productKey, active)
     else if (productKey === 'coach-db') await syncCoachAccess(tx, userId, active)
+  }
+}
+// Stripe may deliver the final cancellation after the paid period closes.
+export async function expireCoachAccess(limit = 100) {
+  const due = await db.entitlement.findMany({
+    where: { productKey: 'coach-db', active: true, expiresAt: { lte: new Date() } },
+    select: { userId: true, orgId: true },
+    orderBy: { expiresAt: 'asc' },
+    take: limit,
+  })
+  for (const row of due) {
+    const subject = row.userId ? { userId: row.userId } : { orgId: row.orgId! }
+    await db.$transaction((tx) => recompute(tx, subject, 'coach-db'))
   }
 }
 export interface SubscriptionInput {
@@ -180,7 +198,7 @@ export async function manualGrant(
 ) {
   await db.$transaction(async (tx) => {
     const admin = await tx.user.findUniqueOrThrow({ where: { id: actor } })
-    if (!admin.roles.includes('admin')) throw new Error('Administrator required')
+    if (!effectiveRoles(admin).includes('admin')) throw new Error('Administrator required')
     await subscriptionSources.manual.write(tx, {
       subject,
       productKey,

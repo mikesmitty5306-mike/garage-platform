@@ -1,3 +1,4 @@
+import { effectiveRoles } from './admin'
 import { redirect } from 'next/navigation'
 import { headers } from 'next/headers'
 import { auth } from '../auth'
@@ -5,7 +6,10 @@ import { db } from './db'
 import { origin } from './config'
 export async function currentUser() {
   const session = await auth()
-  return session?.user?.id ? db.user.findUnique({ where: { id: session.user.id } }) : null
+  const user = session?.user?.id
+    ? await db.user.findUnique({ where: { id: session.user.id } })
+    : null
+  return user && { ...user, roles: effectiveRoles(user) }
 }
 export async function requireUser(path = '/dashboard') {
   const user = await currentUser()

@@ -654,3 +654,63 @@ textarea::placeholder {
   color: var(--muted);
   opacity: 1;
 }
+
+.mobile-menu {
+  display: none;
+}
+.admin-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+}
+@media (max-width: 680px) {
+  body {
+    overflow-wrap: anywhere;
+  }
+  :where(a, button, summary, input:not([type='hidden']), select, textarea) {
+    min-height: 44px;
+    min-width: 44px;
+    max-width: 100%;
+  }
+  a {
+    display: inline-flex;
+    align-items: center;
+  }
+  .head-in {
+    position: relative;
+  }
+  .desktop-nav {
+    display: none;
+  }
+  .mobile-menu {
+    display: block;
+  }
+  .mobile-menu summary {
+    cursor: pointer;
+    padding: 0.65rem;
+    border: 1px solid var(--brass);
+  }
+  .mobile-menu summary:focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 3px;
+  }
+  .mobile-menu nav {
+    position: absolute;
+    z-index: 5;
+    inset: 100% 0 auto;
+    display: grid;
+    gap: 0;
+    background: var(--black);
+    padding: 0.5rem 1rem;
+  }
+  .stack,
+  .aud-grid,
+  .detail-grid,
+  .home-hero,
+  .program-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tablebox {
+    max-width: 100%;
+  }
+}

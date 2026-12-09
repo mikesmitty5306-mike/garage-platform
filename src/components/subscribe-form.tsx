@@ -9,7 +9,7 @@ export async function SubscribeForm({
   product: ProductDefinition
   planId: string
 }) {
-  const user = product.connector === 'managed-access' ? await currentUser() : null
+  const user = product.key === 'coach-db' ? await currentUser() : null
   return (
     <form action={subscribe}>
       <input type="hidden" name="plan" value={planId} />

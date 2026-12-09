@@ -1,9 +1,14 @@
 import { brand } from './brand'
 
-export function signInEmail(url: string) {
+export function signInEmail(url: string, code: string) {
   return {
     subject: brand.name + ' sign-in link',
-    text: 'Use this link to sign in. It expires in ten minutes and can be used once.\n\n' + url,
+    text:
+      'Enter this code to sign in: ' +
+      code +
+      '\n\nOr open this link and select Confirm sign in.\n' +
+      url +
+      '\n\nBoth expire in 15 minutes. Use either one once.',
   }
 }
 export function intakeEmail(adminUrl: string) {
@@ -16,6 +21,28 @@ export function intakeEmail(adminUrl: string) {
 }
 
 export function coachAccessEmail(kind: string, email: string, name: string | null, url?: string) {
+  if (kind === 'invitation_requested')
+    return {
+      subject: 'Your Coach Database invitation is on its way',
+      text:
+        'Your Coach Database invitation is on its way to ' +
+        email +
+        '. Accept the invitation, then sign in at ' +
+        url +
+        '.',
+    }
+  if (kind === 'grant_failed' || kind === 'revoke_failed')
+    return {
+      subject: 'Coach Database access needs manual action',
+      text:
+        'Automatic provisioning failed. ' +
+        (kind === 'grant_failed'
+          ? 'Check the account and send an invitation to '
+          : 'Remove access for ') +
+        email +
+        '. Confirm the result in Admin.\n\n' +
+        url,
+    }
   if (kind === 'provision')
     return {
       subject: 'New Coach Database subscriber',
@@ -40,4 +67,11 @@ export function coachAccessEmail(kind: string, email: string, name: string | nul
         url,
     }
   throw new Error('Unknown Coach Database notification')
+}
+
+export function adminTestEmail() {
+  return {
+    subject: brand.name + ' test email',
+    text: 'You requested this delivery check from the admin dashboard.',
+  }
 }

@@ -1,3 +1,4 @@
+import { coachConnectorMode } from './lib/config'
 import type { ProductStatus } from '@prisma/client'
 
 export type ProductDefinition = {
@@ -118,7 +119,9 @@ export const products: ProductDefinition[] = [
     monthly: 100,
     trialDays: 0,
     destination: '/open/coach-db',
-    connector: 'managed-access',
+    get connector() {
+      return coachConnectorMode()
+    },
   },
 ]
 export function priceEnv(key: string, interval: string) {

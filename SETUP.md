@@ -17,10 +17,10 @@ Open **http://localhost:3000**. Look for the mock-mode banner. The first run set
 
 1. Create your Stripe account. In the Dashboard account picker, open a sandbox. Open **Developers → API keys** in that sandbox and copy its secret test key into your password manager. [Stripe keys and sandboxes](https://docs.stripe.com/keys)
 2. In the project folder, copy `.env.example` to `.env`. Open `.env` in a plain-text editor and enter that key after `STRIPE_SECRET_KEY=`. Save this private file locally. The example file stays blank.
-3. Run the following command in Terminal. It uses the product catalog from this project to create sandbox products and recurring prices. Keep the printed variable names and their matching price IDs for Render.
+3. Run the following command in Terminal. It uses the product catalog from this project to create sandbox products and recurring prices. Save the output in `STRIPE-SETUP-OUTPUT.txt` for the Render staging generator.
 
    ```sh
-   npm run stripe-setup
+   npm run stripe-setup > STRIPE-SETUP-OUTPUT.txt
    ```
 
 4. Check **Product catalog** in the same sandbox. Check each monthly USD price against `src/products.config.ts`. The athlete app opens for checkout when its status changes to live. [Stripe products and prices](https://docs.stripe.com/products-prices/manage-prices)
@@ -35,38 +35,21 @@ Open **http://localhost:3000**. Look for the mock-mode banner. The first run set
 ## 4. Create a Render test installation
 
 1. Put the project source and its lockfile in a private Git repository connected to Render. Include `render.yaml`. Keep private environment files, logs, local databases and `node_modules` out of the repository.
-2. Generate the OAuth signing key on your Mac in a private terminal with session recording disabled. This command places a new private key on your clipboard with escaped line breaks. Paste it into the `OIDC_PRIVATE_KEY` field in Render, save a copy in your password manager, then clear your clipboard.
-
-   ```sh
-   node -e "const c=require('node:crypto'); process.stdout.write(c.generateKeyPairSync('rsa',{modulusLength:3072}).privateKey.export({format:'pem',type:'pkcs8'}).toString().trim().split(String.fromCharCode(10)).join(String.fromCharCode(92)+'n'))" | pbcopy
-   ```
-
+2. Export `STRIPE_SECRET_KEY`, `RESEND_API_KEY` and `OWNER_EMAIL` in your shell, then run `npm run render-env`. The command reads the price IDs from step 2 and writes a private `render.env`. Each run creates fresh signing keys and replaces the file. Keep the deployed keys stable across restarts.
 3. For a sandbox, remove the production domain from the sandbox Blueprint and use the sandbox HTTPS origin for both `APP_URL` and `AUTH_URL`. In Render choose **New → Blueprint**, connect the repository, select its branch and leave the path as `render.yaml`. Review the three resources and their charges before applying. The web service runs the website, managed PostgreSQL stores the accounts, and the scheduled job reconciles billing daily at **04:15 UTC**. Each uses Render's default paid compute size. [Render Blueprints](https://render.com/docs/infrastructure-as-code) · [Render cron jobs](https://render.com/docs/cronjobs)
-4. Fill the prompts using the table below. Click **Deploy Blueprint**. Wait for the database and web service to become available. The web service's Events tab shows the build, database migration and server start. Open its HTTPS address.
+4. Use `render.env` for the Blueprint prompts or paste its contents into the web service’s **Environment → Add from .env**. Fill `APP_URL` and `AUTH_URL` with the same Render HTTPS origin and `COACH_DB_URL` with the external database’s HTTPS address. Replace `STRIPE_WEBHOOK_SECRET` after creating the destination in step 5. Render supplies `DATABASE_URL` and the shared settings. Deploy the Blueprint and open the web service’s HTTPS address.
 
-| Setting | Value to use |
-| --- | --- |
-| `ADMIN_EMAILS` | Your own sign-in email. Use commas between multiple administrators. |
-| `AUTH_RESEND_KEY`, `EMAIL_FROM` | The Resend key and From address from step 3. |
-| `OIDC_PRIVATE_KEY` | The generated private key. Keep it stable across restarts. |
-| `STRIPE_SECRET_KEY` | The Stripe sandbox secret key. |
-| `STRIPE_PRICE_<KEY>_MONTH` | Each monthly price ID printed by the setup script. |
-| `COACH_INTAKE_EMAIL` | Coach notification mailbox. Give the coach admin access through `ADMIN_EMAILS`. |
-| `COACH_DB_URL` | The destination a paying coach should open, including `https://`. |
-| `DATABASE_URL`, `AUTH_SECRET`, `APP_URL`, `AUTH_URL` | Supplied automatically by the Blueprint. The production public address is `https://garagetraining.net`. |
-| `STRIPE_WEBHOOK_SECRET` | Add this to the web service after creating the Stripe event destination in step 5. |
-
-Coach Database uses managed invitations. The external database must require a member sign-in. The platform charges $100 monthly through Stripe. Remote Training is on the waitlist. Stripe Tax defaults to off.
+Set both optional values, `COACH_DB_API_URL` and `COACH_DB_PROVISIONING_SECRET`, to automate Coach Database invitations and removals. Leave them blank for managed invitations. The external database must require a member sign-in. The platform charges $100 monthly through Stripe. Remote Training is on the waitlist. Stripe Tax defaults to off.
 
 To change the displayed business name, edit `src/content/brand.ts`. Before switching Training to live, set `TRAINING_APP_URL` to the real app. The locally seeded clients and granted coach account are only created in local mode. Register your production apps as described in [the integration contract](docs/INTEGRATION.md).
 
-Add the per-app webhook signing secrets to that shared group when registering outbound webhooks so scheduled retries can sign them. Enter these secret values in the Render dashboard. Keep the group’s non-secret defaults in the Blueprint.
+Add any additional per-app webhook signing secrets to the shared settings group when registering outbound webhooks so scheduled retries can sign them. Enter these secret values in the Render dashboard. Keep the group’s non-secret defaults in the Blueprint.
 
 For optional Google login, create a Web application OAuth client in Google Cloud, register the exact callback `https://YOUR-SITE/api/auth/callback/google`, and add `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET` to the web service. Replace `YOUR-SITE` with your hostname. [Google OAuth web client](https://developers.google.com/identity/protocols/oauth2/web-server)
 
 ## 5. Connect Stripe to the test site
 
-1. In the **same Stripe sandbox**, open **Workbench → Webhooks**. Add an event destination for events on your account. Choose a webhook endpoint and enter the full address `https://YOUR-SITE/api/stripe/webhook`. Replace `YOUR-SITE` with the hostname Render assigned. Use snapshot events for these six types. [Stripe webhook endpoints](https://docs.stripe.com/webhooks)
+1. In the **same Stripe sandbox**, open **Workbench → Webhooks**. Add an event destination for events on your account. Choose a webhook endpoint and enter the full address `https://YOUR-SITE/api/stripe/webhook`. Replace `YOUR-SITE` with the hostname Render assigned. Use snapshot events for these seven types. [Stripe webhook endpoints](https://docs.stripe.com/webhooks)
 
    - `checkout.session.completed`
    - `customer.subscription.created`
@@ -74,8 +57,9 @@ For optional Google login, create a Web application OAuth client in Google Cloud
    - `customer.subscription.deleted`
    - `invoice.paid`
    - `invoice.payment_failed`
+   - `charge.refunded`
 
-2. Reveal the destination's **Signing secret**. In Render open the web service, choose **Environment → Add Environment Variable**, name it `STRIPE_WEBHOOK_SECRET` and enter the value. Save and redeploy. Stripe uses a different signing secret for each destination. [Stripe signature verification](https://docs.stripe.com/webhooks/signature)
+2. Reveal the destination's **Signing secret**. In Render open the web service, open **Environment** and replace the `STRIPE_WEBHOOK_SECRET` placeholder. Save and redeploy. Stripe uses a different signing secret for each destination. [Stripe signature verification](https://docs.stripe.com/webhooks/signature)
 3. Sign in on the hosted site with your admin email. Open the link from the email, visit Admin, and confirm that you can see the users, subscriptions, waitlist and webhook history.
 
 ## 6. Buy and cancel a test subscription
@@ -88,12 +72,9 @@ For optional Google login, create a Web application OAuth client in Google Cloud
 
 ## 7. Connect the domain and switch to live payments
 
-1. Prepare a **separate** production installation with its own database, signing key and credentials. A fresh database keeps sandbox customers, Stripe IDs and manual grants out of the paying customer environment. The same Blueprint can be used in a separate Render workspace. In one workspace, give every resource and its references a unique production name before applying.
-2. In the production web service, open **Settings → Custom Domains**, verify `garagetraining.net` and `www.garagetraining.net` and follow Render's DNS instructions at your registrar. Click **Verify** and wait for HTTPS to work. The production Blueprint uses `https://garagetraining.net` for both origins. Verify that www redirects to the same path on the apex domain. Update any Google callback and first-party apps with the final issuer. Do this before people sign in. [Render custom domains](https://render.com/docs/custom-domains)
-3. Activate your Stripe account and complete its business and payout settings. From each sandbox product use **Copy to live mode**, or create matching live recurring products and prices in the Dashboard. Copy each **live price ID** from the live catalog. The setup script only creates sandbox prices. [Stripe catalog management](https://docs.stripe.com/products-prices/manage-prices) · [Going live](https://docs.stripe.com/get-started/checklist/go-live)
-4. Configure the **live** Customer Portal, cancellation behavior, failed-payment retries and invoice settings. Set exhausted retries to cancel the subscription or mark it unpaid so Stripe reports a terminal status. If collecting tax through Stripe, configure registrations, product tax codes and pricing behavior first, then set `STRIPE_TAX=true` in the production Blueprint. [Stripe Tax and Checkout](https://docs.stripe.com/tax/checkout)
-5. Repeat step 5 in Stripe **live mode**, using the production domain. Enter its signing secret, the live Stripe secret key and matching live price IDs into production. Save and redeploy the web service and cron. The sandbox remains available for future test purchases.
-6. Check sign-in, company details, reviewed legal pages, published prices and the Coach Database destination. Open Checkout from the production pricing page and confirm its name, price, interval and currency before exiting. Test cards belong in the sandbox. Once sales begin, check the first real customer's subscription, webhook delivery and entitlement in Admin.
+Use the [domain move checklist](DOMAIN_MOVE.md) to preserve email and move the website. Use the [live payment checklist](GO_LIVE.md) to prepare production, create live prices, connect Stripe and check the first sale and refund.
+
+The Resend test sender `onboarding@resend.dev` can reach only the Resend account owner. Verify a sending domain and set `EMAIL_FROM` before sending sign-in links to other people. Open Admin and choose **Send test email** to check the signed-in admin's inbox. Local delivery is simulated.
 
 ## Run the local checks
 

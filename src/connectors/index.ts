@@ -1,13 +1,14 @@
+import { createHmac, randomUUID } from 'node:crypto'
 import { SignJWT } from 'jose'
-import { origin } from '../lib/config'
+import { coachConnectorMode, origin } from '../lib/config'
 import { db } from '../lib/db'
 import { coachDatabaseUrl, coachEntitled, reconcileCoachAccess } from '../lib/coach-access'
 
 export class AccessRequiredError extends Error {}
-export type ConnectorUser = { id: string; email: string }
+export type ConnectorUser = { id: string; email: string; name?: string | null }
 export interface AccessConnector {
-  grant(user: ConnectorUser): Promise<void>
-  revoke(user: ConnectorUser): Promise<void>
+  grant(user: ConnectorUser, eventId?: string): Promise<void>
+  revoke(user: ConnectorUser, eventId?: string): Promise<void>
   status(user: ConnectorUser): Promise<boolean>
   open(user: ConnectorUser): Promise<string>
 }
@@ -16,7 +17,7 @@ type Settings = {
   issuer: string
   secret?: string
   apiUrl?: string
-  apiToken?: string
+  provisioningSecret?: string
   fetcher?: typeof fetch
   entitled: (user: ConnectorUser) => Promise<boolean>
 }
@@ -27,27 +28,27 @@ export function createConnector(kind: string, c: Settings): AccessConnector {
     !(url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))
   )
     throw new Error('Configure an HTTPS tool URL')
+  const canOpen =
+    kind === 'managed-access' || kind === 'invite-api'
+      ? async (user: ConnectorUser) =>
+          (await c.entitled(user)) &&
+          (await db.coachDatabaseAccess.findUnique({ where: { userId: user.id } }))?.status ===
+            'active'
+      : c.entitled
   const base: AccessConnector = {
     async grant() {},
     async revoke() {},
-    status: c.entitled,
+    status: canOpen,
     async open(user) {
-      if (!(await c.entitled(user))) throw new AccessRequiredError('Access required')
+      if (!(await canOpen(user))) throw new AccessRequiredError('Access required')
       return url.href
     },
   }
   if (kind === 'managed-access') {
-    const status = async (user: ConnectorUser) =>
-      (await c.entitled(user)) &&
-      (await db.coachDatabaseAccess.findUnique({ where: { userId: user.id } }))?.status === 'active'
     return {
+      ...base,
       grant: (user) => reconcileCoachAccess(user.id),
       revoke: (user) => reconcileCoachAccess(user.id),
-      status,
-      async open(user) {
-        if (!(await status(user))) throw new AccessRequiredError('Access required')
-        return url.href
-      },
     }
   }
   if (kind === 'gated-link') return base
@@ -72,37 +73,69 @@ export function createConnector(kind: string, c: Settings): AccessConnector {
       },
     }
   if (kind !== 'invite-api') throw new Error('Unknown Coach Database connector')
-  // TODO adapt the member path, payload and response mapping to the selected tool.
-  async function member(user: ConnectorUser, method: string) {
-    if (!c.apiUrl || !c.apiToken || new URL(c.apiUrl).protocol !== 'https:')
-      throw new Error('Configure the HTTPS invitation API and its token')
-    const endpoint = c.apiUrl.replace(/\/$/, '') + '/members/' + encodeURIComponent(user.email)
+  async function provision(
+    user: ConnectorUser,
+    action: 'grant' | 'revoke' | 'status',
+    eventId?: string,
+  ) {
+    if (!c.apiUrl || !c.provisioningSecret) throw new Error('Configure Coach Database provisioning')
+    const endpoint = new URL(c.apiUrl.replace(/\/+$/, '') + '/api/provisioning/coaches/' + action)
+    if (
+      endpoint.protocol !== 'https:' &&
+      !(endpoint.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(endpoint.hostname))
+    )
+      throw new Error('Configure an HTTPS provisioning API URL')
+    const read = action === 'status'
+    if (read) endpoint.searchParams.set('email', user.email)
+    const body = read
+      ? undefined
+      : JSON.stringify({
+          email: user.email,
+          ...(action === 'grant' ? { name: user.name || user.email } : {}),
+          event_id: eventId,
+        })
+    const timestamp = String(Math.floor(Date.now() / 1000))
+    const signature = createHmac('sha256', c.provisioningSecret)
+      .update(timestamp + '.' + (body ?? endpoint.pathname + endpoint.search))
+      .digest('hex')
     const result = await (c.fetcher || fetch)(endpoint, {
-      method,
+      method: read ? 'GET' : 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(5000),
-      headers: { Authorization: 'Bearer ' + c.apiToken, 'Content-Type': 'application/json' },
-      ...(method === 'PUT' ? { body: JSON.stringify({ email: user.email }) } : {}),
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Garage-Timestamp': timestamp,
+        'X-Garage-Signature': signature,
+      },
+      body,
     })
-    if (result.status === 404 && method !== 'PUT') return false
-    if (!result.ok) throw new Error('Membership service returned ' + result.status)
-    return true
+    if (read && result.status === 404) return false
+    if (!result.ok) throw new Error('Coach Database API returned HTTP ' + result.status)
+    if (!read) return true
+    const state = await result.json()
+    if (typeof state?.active === 'boolean') return state.active
+    if (state?.status === 'active') return true
+    if (['inactive', 'revoked', 'pending'].includes(state?.status)) return false
+    throw new Error('Invalid Coach Database status response')
   }
   return {
     ...base,
-    grant: async (u) => {
-      await member(u, 'PUT')
+    async grant(user, eventId = randomUUID()) {
+      await provision(user, 'grant', eventId)
     },
-    revoke: async (u) => {
-      await member(u, 'DELETE')
+    async revoke(user, eventId = randomUUID()) {
+      await provision(user, 'revoke', eventId)
     },
-    status: (u) => member(u, 'GET'),
+    status: (user) => provision(user, 'status'),
   }
 }
 export function coachConnector() {
-  return createConnector('managed-access', {
+  const mode = coachConnectorMode()
+  return createConnector(mode, {
     url: coachDatabaseUrl(),
     issuer: origin(),
+    apiUrl: process.env.COACH_DB_API_URL,
+    provisioningSecret: process.env.COACH_DB_PROVISIONING_SECRET,
     entitled: (user) => coachEntitled(db, user.id),
   })
 }

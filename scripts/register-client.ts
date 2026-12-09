@@ -60,8 +60,8 @@ async function main() {
   console.log('Registered ' + entry.id)
 }
 main()
-  .catch((e) => {
-    console.error(e.message)
+  .catch(() => {
+    console.error('Client registration failed')
     process.exitCode = 1
   })
   .finally(() => db.$disconnect())

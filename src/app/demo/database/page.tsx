@@ -3,7 +3,7 @@ import { mockMode } from '@/lib/config'
 import { Shell } from '@/components/ui'
 import { products } from '@/products.config'
 export default function Demo() {
-  const product = products.find((p) => p.connector === 'managed-access')
+  const product = products.find((p) => p.key === 'coach-db')
   if (!mockMode() || !product) notFound()
   return (
     <Shell eyebrow="Demo resource" title={product.name} description={product.description}>

@@ -1,80 +1,78 @@
+import { effectiveRoles } from '@/lib/admin'
+import { Records, AccessTable, IntakeTable, RecordPages } from './records'
+import {
+  listIntakes,
+  listCoachAccess,
+  pageWindow,
+  filterValues,
+  type AdminQuery,
+} from '@/lib/admin-records'
 import { adminUser } from '@/lib/session'
+import { coachConnectorMode } from '@/lib/config'
 import { db } from '@/lib/db'
 import { products } from '@/products.config'
 import { RemoteComparison, Shell, Notice } from '@/components/ui'
-import { grant, confirmDatabaseAccount } from '../actions'
+import { grant, sendAdminTestEmail } from '../actions'
 import Link from 'next/link'
-function Records({
-  title,
-  headers,
-  rows,
-}: {
-  title: string
-  headers: string[]
-  rows: React.ReactNode[][]
-}) {
-  return (
-    <>
-      <h2 className="subheading">{title}</h2>
-      {rows.length ? (
-        <div className="tablebox">
-          <table className="table">
-            <thead>
-              <tr>
-                {headers.map((h) => (
-                  <th key={h}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => (
-                <tr key={i}>
-                  {r.map((v, j) => (
-                    <td key={j}>{v}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <p>No records on this page.</p>
-      )}
-    </>
-  )
-}
-export default async function Admin({
-  searchParams,
-}: {
-  searchParams: Promise<{ notice?: string; page?: string }>
-}) {
+export default async function Admin({ searchParams }: { searchParams: Promise<AdminQuery> }) {
   await adminUser()
-  const q = await searchParams,
-    page = Math.min(100000, Math.max(1, parseInt(q.page || '1', 10) || 1)),
-    window = { take: 25, skip: (page - 1) * 25 }
-  const [users, subs, events, jobs, logs, intakes, access] = await Promise.all([
-    db.user.findMany({ ...window, orderBy: { createdAt: 'desc' } }),
-    db.subscription.findMany({
-      ...window,
-      orderBy: { id: 'desc' },
-      include: { user: true, org: true },
-    }),
-    db.webhookEvent.findMany({ ...window, orderBy: { processedAt: 'desc' } }),
-    db.delivery.findMany({ ...window, orderBy: { id: 'desc' } }),
-    db.auditLog.findMany({ ...window, orderBy: { createdAt: 'desc' } }),
-    db.coachingIntake.findMany({
-      ...window,
-      orderBy: { createdAt: 'desc' },
-      include: { subscription: { include: { product: true, user: true } } },
-    }),
-    db.coachDatabaseAccess.findMany({
-      ...window,
-      orderBy: [{ status: 'asc' }, { userId: 'asc' }],
-      include: { user: true },
-    }),
-  ])
+  const q = filterValues(await searchParams),
+    window = pageWindow(q.page)
+  const active = {
+    status: 'active',
+    OR: [{ currentPeriodEnd: null }, { currentPeriodEnd: { gt: new Date() } }],
+  }
+  const [users, subs, events, jobs, logs, intakes, access, counts, pendingIntakes, accessCounts] =
+    await Promise.all([
+      db.user.findMany({ ...window, orderBy: { createdAt: 'desc' } }),
+      db.subscription.findMany({
+        ...window,
+        orderBy: { id: 'desc' },
+        where: q.activeProduct ? { ...active, productKey: q.activeProduct } : {},
+        include: { user: true, org: true },
+      }),
+      db.webhookEvent.findMany({ ...window, orderBy: { processedAt: 'desc' } }),
+      db.delivery.findMany({ ...window, orderBy: { id: 'desc' } }),
+      db.auditLog.findMany({ ...window, orderBy: { createdAt: 'desc' } }),
+      listIntakes({}, window),
+      listCoachAccess({}, window),
+      db.product.findMany({
+        orderBy: { name: 'asc' },
+        select: { key: true, name: true, _count: { select: { subscriptions: { where: active } } } },
+      }),
+      db.coachingIntake.count({ where: { reviewedAt: null } }),
+      db.coachDatabaseAccess.groupBy({ by: ['status'], _count: true }),
+    ])
   return (
     <Shell eyebrow="Administration" title="Admin dashboard">
+      <h2 className="subheading">Active subscriptions</h2>
+      <ul className="admin-links">
+        {counts.map((p) => (
+          <li key={p.key}>
+            <Link className="textlink" href={'/admin?activeProduct=' + p.key + '#subscriptions'}>
+              {p.name} ({p._count.subscriptions})
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <h2 className="subheading">Pending work</h2>
+      <ul className="admin-links">
+        <li>
+          <Link className="textlink" href="/admin/intakes?status=pending">
+            Intakes to review ({pendingIntakes})
+          </Link>
+        </li>
+        <li>
+          <Link className="textlink" href="/admin/coach-database?status=pending">
+            Accounts to create ({accessCounts.find((c) => c.status === 'pending')?._count || 0})
+          </Link>
+        </li>
+        <li>
+          <Link className="textlink" href="/admin/coach-database?status=to_remove">
+            Accounts to remove ({accessCounts.find((c) => c.status === 'to_remove')?._count || 0})
+          </Link>
+        </li>
+      </ul>
       <RemoteComparison
         productKeys={[
           ...products.filter((p) => p.kind === 'app').map((p) => p.key),
@@ -86,63 +84,37 @@ export default async function Admin({
         {q.notice === 'task-changed' && (
           <Notice>This task has changed. Review its current status.</Notice>
         )}
-        <Records
-          title="Coach Database access"
-          headers={['Name', 'Email', 'Status', 'Action']}
-          rows={access.map((task) => [
-            task.user.name,
-            task.user.email,
-            task.status.replace('_', ' '),
-            task.status !== 'active' && (
-              <form key={task.revision} action={confirmDatabaseAccount}>
-                <input type="hidden" name="userId" value={task.userId} />
-                <input type="hidden" name="revision" value={task.revision} />
-                <input
-                  type="hidden"
-                  name="operation"
-                  value={task.status === 'pending' ? 'created' : 'removed'}
-                />
-                <button className="btn secondary">
-                  {task.status === 'pending' ? 'Account created' : 'Account removed'}
-                </button>
-              </form>
-            ),
-          ])}
-        />
+        <p>Coach Database connector mode: {coachConnectorMode()}</p>
+        <AccessTable access={access} />
+        <Link className="textlink" href="/admin/coach-database">
+          View Coach Database accounts
+        </Link>
       </section>
-      <Records
-        title="Coaching intakes"
-        headers={[
-          'Submitted',
-          'Program',
-          'Name',
-          'Email',
-          'Sport',
-          'Position',
-          'Age',
-          'Goals',
-          'Injuries',
-          'Availability',
-        ]}
-        rows={intakes.map((i) => [
-          i.createdAt.toISOString().slice(0, 10),
-          i.subscription.product.name,
-          i.name,
-          i.subscription.user?.email || '',
-          i.sport,
-          i.position,
-          String(i.age),
-          i.goals,
-          i.injuries,
-          i.availability,
-        ])}
-      />
+      <IntakeTable intakes={intakes} />
+      <Link className="textlink" href="/admin/intakes">
+        View and filter intakes
+      </Link>
+      <section id="email">
+        <h2 className="subheading">Email delivery</h2>
+        <form action={sendAdminTestEmail}>
+          <button className="btn">Send test email</button>
+        </form>
+        {q.notice === 'email-demo' && <Notice>Local demo email is simulated.</Notice>}
+        {q.notice === 'email-sent' && (
+          <Notice>Resend accepted the test email. Check your inbox.</Notice>
+        )}
+        {q.notice === 'email-failed' && (
+          <Notice>
+            Resend could not accept the test email. Check the sender and email settings.
+          </Notice>
+        )}
+      </section>
       <Link className="textlink" href="/admin/waitlist.csv">
         Export waitlist as CSV
       </Link>
       <div className="panel narrow">
         <h2>Manual access</h2>
-        {q.notice && q.notice !== 'task-changed' && (
+        {(q.notice === 'saved' || q.notice === 'invalid') && (
           <Notice>
             {q.notice === 'saved'
               ? 'Access updated.'
@@ -185,20 +157,32 @@ export default async function Admin({
         headers={['Email', 'Roles', 'Joined']}
         rows={users.map((u) => [
           u.email,
-          u.roles.join(', '),
+          effectiveRoles(u).join(', '),
           u.createdAt.toISOString().slice(0, 10),
         ])}
       />
-      <Records
-        title="Subscriptions"
-        headers={['Subject', 'Product', 'Source', 'Status']}
-        rows={subs.map((s) => [
-          s.user?.email || s.org?.name || '',
-          s.productKey,
-          s.source,
-          s.status,
-        ])}
-      />
+      <section id="subscriptions">
+        <Records
+          title={
+            q.activeProduct
+              ? 'Active subscriptions for ' +
+                (counts.find((p) => p.key === q.activeProduct)?.name || q.activeProduct)
+              : 'Subscriptions'
+          }
+          headers={['Subject', 'Product', 'Source', 'Status']}
+          rows={subs.map((s) => [
+            s.user?.email || s.org?.name || '',
+            s.productKey,
+            s.source,
+            s.status,
+          ])}
+        />
+        {q.activeProduct && (
+          <Link className="textlink" href="/admin#subscriptions">
+            View all subscriptions
+          </Link>
+        )}
+      </section>
       <Records
         title="Stripe webhook log"
         headers={['Event', 'Type', 'Processed']}
@@ -211,7 +195,11 @@ export default async function Admin({
           d.target,
           d.kind,
           String(d.attempts),
-          d.deliveredAt ? 'Delivered' : d.lastError || 'Pending',
+          d.failedAt
+            ? 'Failed: ' + d.lastError
+            : d.deliveredAt
+              ? 'Delivered'
+              : d.lastError || 'Pending',
         ])}
       />
       <Records
@@ -224,18 +212,12 @@ export default async function Admin({
           l.createdAt.toISOString(),
         ])}
       />
-      <nav aria-label="Record pages">
-        {page > 1 && (
-          <Link className="textlink" href={'/admin?page=' + (page - 1)}>
-            Previous page
-          </Link>
-        )}
-        {[users, subs, events, jobs, logs, intakes, access].some((r) => r.length === 25) && (
-          <Link className="textlink" href={'/admin?page=' + (page + 1)}>
-            Next page
-          </Link>
-        )}
-      </nav>
+      <RecordPages
+        path="/admin"
+        filters={new URLSearchParams(q.activeProduct ? { activeProduct: q.activeProduct } : {})}
+        skip={window.skip}
+        hasMore={[users, subs, events, jobs, logs, intakes, access].some((r) => r.length === 25)}
+      />
     </Shell>
   )
 }

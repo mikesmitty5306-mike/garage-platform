@@ -5,7 +5,9 @@ export function localReturn(value: unknown, fallback = '/dashboard') {
   if (typeof value !== 'string') return fallback
   try {
     const url = new URL(value, origin())
-    return url.origin === origin() ? url.pathname + url.search : fallback
+    return url.origin === origin() && !url.pathname.startsWith('//')
+      ? url.pathname + url.search
+      : fallback
   } catch {
     return fallback
   }
@@ -21,6 +23,18 @@ export async function rateLimit(key: string, max: number, seconds: number) {
   return row.count <= max
 }
 export function peer(req: Request) {
-  return req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'local'
+  return peerAddress(req.headers)
+}
+export function peerAddress(headers: Headers) {
+  return headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'local'
 }
 export const noStore = { 'Cache-Control': 'no-store', Pragma: 'no-cache' }
+
+export function deliveryError(error: unknown) {
+  const status =
+    error instanceof Error &&
+    /^(?:Coach Database API returned HTTP |HTTP |Email service returned )([1-5][0-9]{2})$/.exec(
+      error.message,
+    )
+  return status ? 'HTTP ' + status[1] : 'Delivery failed'
+}

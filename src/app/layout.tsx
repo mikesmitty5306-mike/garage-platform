@@ -5,6 +5,7 @@ import { brand } from '@/content/brand'
 import { mockMode } from '@/lib/config'
 import { currentUser } from '@/lib/session'
 import { Wordmark } from '@/components/ui'
+import { MobileMenu } from '@/components/mobile-menu'
 import { setTheme } from './actions'
 import './globals.css'
 import '../theme/tokens.css'
@@ -17,6 +18,16 @@ export const metadata: Metadata = {
 export default async function Layout({ children }: { children: React.ReactNode }) {
   const user = await currentUser(),
     theme = (await cookies()).get('theme')?.value
+  const navigation = (
+    <nav aria-label="Main">
+      <Link href="/products">Programs</Link>
+      <Link href="/pricing">Pricing</Link>
+      <Link href="/about">About</Link>
+      <Link className="nav-account" href={user ? '/dashboard' : '/signin'}>
+        {user ? 'Dashboard' : 'Sign in'}
+      </Link>
+    </nav>
+  )
   return (
     <html lang="en" data-theme={theme}>
       <body>
@@ -34,14 +45,8 @@ export default async function Layout({ children }: { children: React.ReactNode }
             <Link href="/" aria-label={brand.name + ' home'}>
               <Wordmark />
             </Link>
-            <nav aria-label="Main">
-              <Link href="/products">Programs</Link>
-              <Link href="/pricing">Pricing</Link>
-              <Link href="/about">About</Link>
-              <Link className="nav-account" href={user ? '/dashboard' : '/signin'}>
-                {user ? 'Dashboard' : 'Sign in'}
-              </Link>
-            </nav>
+            <div className="desktop-nav">{navigation}</div>
+            <MobileMenu>{navigation}</MobileMenu>
           </div>
         </header>
         <main id="content">{children}</main>

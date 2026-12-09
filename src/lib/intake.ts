@@ -1,3 +1,4 @@
+import { queueCustomerMail } from './customer-mail'
 import { db, type Tx } from './db'
 import { products } from '../products.config'
 
@@ -43,7 +44,8 @@ export async function saveIntake(userId: string, productKey: string, form: FormD
       data: { subscriptionId: sub.id, ...values, age: Number(values.age) },
       skipDuplicates: true,
     })
-    if (result.count)
+    if (result.count) {
+      await queueCustomerMail(tx, sub, 'intake_received')
       await tx.delivery.create({
         data: {
           target: 'coach-email',
@@ -51,6 +53,7 @@ export async function saveIntake(userId: string, productKey: string, form: FormD
           payload: { subscriptionId: sub.id },
         },
       })
+    }
     return 'saved'
   })
 }

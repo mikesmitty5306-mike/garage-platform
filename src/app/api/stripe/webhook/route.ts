@@ -18,7 +18,7 @@ export async function POST(req: Request) {
   } catch (e) {
     if (e instanceof Stripe.errors.StripeSignatureVerificationError || e instanceof SyntaxError)
       return new Response('Invalid event', { status: 400 })
-    console.error('Stripe processing failed', e instanceof Error ? e.name : 'error')
+    console.error('Stripe processing failed')
     return new Response('Retry later', { status: 503 })
   }
 }

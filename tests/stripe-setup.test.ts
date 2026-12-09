@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import type Stripe from 'stripe'
 import { expect, test, vi } from 'vitest'
 import { setupStripeCatalog } from '../scripts/stripe-setup'
@@ -41,7 +42,8 @@ test('Stripe setup provisions configured monthly prices and retires only managed
     )
     expect(updateProduct).toHaveBeenCalledWith(owned.id, {
       name: 'Remote Training',
-      description: 'An individualised program built by the trainer. No direct contact with the trainer.',
+      description:
+        'An individualised program built by the trainer. No direct contact with the trainer.',
       active: true,
     })
     expect(updateProduct).toHaveBeenCalledWith(removed.id, { active: false })
@@ -52,5 +54,23 @@ test('Stripe setup provisions configured monthly prices and retires only managed
     expect(output).toHaveBeenCalledTimes(products.length)
   } finally {
     output.mockRestore()
+  }
+})
+
+test('live catalog changes require both the live flag and a live key', () => {
+  for (const [flags, key, mode] of [
+    [[], 'sk_live_fixture', 'test'],
+    [['--live'], 'sk_test_fixture', 'live'],
+  ] as const) {
+    const result = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', 'scripts/stripe-setup.ts', ...flags],
+      {
+        env: { ...process.env, STRIPE_SECRET_KEY: key },
+        encoding: 'utf8',
+      },
+    )
+    expect(result.status).toBe(1)
+    expect(result.stderr.trim()).toBe('Provide a Stripe ' + mode + '-mode secret key')
   }
 })

@@ -1,3 +1,9 @@
+import { randomBytes, randomUUID } from 'node:crypto'
+import Stripe from 'stripe'
+import { handleStripe } from '../src/lib/billing'
+import { signInEmail } from '../src/content/email'
+import { customerEmail } from '../src/lib/customer-mail'
+import { vi } from 'vitest'
 import { get, type IncomingMessage } from 'node:http'
 import { test, expect } from 'vitest'
 import { load } from 'cheerio'
@@ -34,6 +40,8 @@ function client() {
     button: string,
     fields: Record<string, string> = {},
     rowEmail?: string,
+    submit = request,
+    formOrigin = origin,
   ) {
     const html = await request(path).then((r) => r.text()),
       $ = load(html)
@@ -50,10 +58,14 @@ function client() {
       body.append($(e).attr('name')!, ($(e).val() as string) || '')
     })
     for (const [k, v] of Object.entries(fields)) body.set(k, v)
-    return request(f.attr('action') || path, { method: 'POST', headers: { origin }, body })
+    return submit(f.attr('action') || path, {
+      method: 'POST',
+      headers: { origin: formOrigin },
+      body,
+    })
   }
-  async function login(email: string) {
-    const sent = await form('/signin', 'Send sign-in link', { email })
+  async function mail(email: string, next = '/dashboard') {
+    const sent = await form('/signin', 'Send sign-in link', { email, next })
     expect([303, 302]).toContain(sent.status)
     const inbox = await request('/signin/inbox').then((r) => r.text())
     const $ = load(inbox),
@@ -61,11 +73,21 @@ function client() {
         .filter((_, a) => $(a).text() === 'Open sign-in link')
         .attr('href')
     expect(link, 'local browser-bound inbox has magic link').toBeTruthy()
-    const callback = await request(link!)
-    expect(callback.status).toBe(302)
+    const url = new URL(link!)
+    return {
+      path: url.pathname + url.search,
+      token: url.hash.slice(1),
+      code: $('section strong').text(),
+      id: url.searchParams.get('id')!,
+    }
+  }
+  async function login(email: string) {
+    const m = await mail(email)
+    const callback = await form(m.path, 'Confirm sign in', { link: m.token })
+    expect(callback.status).toBe(303)
     expect(jar.get('authjs.session-token')).toBeTruthy()
   }
-  return { request, form, login }
+  return { request, form, login, mail }
 }
 test('website forms complete local magic link, purchase, account update and cancellation', async () => {
   const c = client()
@@ -90,9 +112,15 @@ test('website forms complete local magic link, purchase, account update and canc
     load(await admin.request('/admin').then((r) => r.text()))('#coach-database tr').filter(
       (_, row) => load(row).text().includes(email),
     )
+  const pendingCsv = '/admin/coach-database.csv?status=pending'
+  expect((await c.request(pendingCsv)).status).toBe(403)
+  expect(await admin.request(pendingCsv).then((r) => r.text())).toContain(email)
+  expect((await task()).text()).toContain('managed-access')
+  expect((await task()).text()).toContain('Invitation requested')
   expect((await task()).text()).toContain('pending')
   await admin.form('/admin', 'Account created', {}, email)
   expect((await task()).text()).toContain('active')
+  expect(await admin.request(pendingCsv).then((r) => r.text())).not.toContain(email)
   expect((await dashboard()).find('a[href="/open/coach-db"]').text()).toBe('Open Coach Database')
   expect(await c.request('/open/coach-db').then((r) => r.headers.get('location'))).toContain(
     '/demo/database',
@@ -160,6 +188,10 @@ test('marketing pages, legal labels, monthly prices and security headers', async
     expect(r.status).toBe(200)
     expect(r.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
     const $ = load(await r.text())
+    expect(r.headers.get('content-security-policy')).toContain("'strict-dynamic'")
+    expect(r.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(r.headers.get('referrer-policy')).toBe('no-referrer')
+    expect(r.headers.get('x-frame-options')).toBe('DENY')
     expect($('h1')).toHaveLength(1)
     if (path === '/' || path === '/products' || path.startsWith('/pricing'))
       expect(
@@ -305,6 +337,19 @@ test('coaching checkout stores one intake, notifies the coach and grants no app 
   const adminText = load(await admin.request('/admin').then((r) => r.text()))('main').text()
   expect(adminText).toContain(details.name)
   expect(adminText).toContain(details.availability)
+  const date = sub.intake!.createdAt.toISOString().slice(0, 10)
+  const filters = '?product=throwing&status=pending&date=' + date
+  expect((await c.request('/admin/intakes.csv')).status).toBe(403)
+  const exportIntakes = (filters: string) =>
+    admin.request('/admin/intakes.csv' + filters).then((r) => r.text())
+  expect(await exportIntakes(filters)).toContain(details.name)
+  expect(await exportIntakes('?product=strength-training')).not.toContain(details.name)
+  expect(await exportIntakes('?date=1999-01-01')).not.toContain(details.name)
+  await admin.form('/admin/intakes' + filters, 'Mark reviewed', {}, user.email)
+  expect(await exportIntakes(filters)).not.toContain(details.name)
+  expect(await exportIntakes('?product=throwing')).toContain('"Reviewed"')
+  const sent = await admin.form('/admin', 'Send test email')
+  expect(sent.headers.get('location')).toBe('/admin?notice=email-demo#email')
 })
 
 test('www redirects permanently to the production origin with path and query', async () => {
@@ -318,4 +363,269 @@ test('www redirects permanently to the production origin with path and query', a
   response.resume()
   expect(response.statusCode).toBe(308)
   expect(response.headers.location).toBe('https://garagetraining.net/products/coach-db?from=home')
+})
+
+test('database health is public and uncached', async () => {
+  const response = await client().request('/api/health')
+  expect(response.status).toBe(200)
+  expect(response.headers.get('cache-control')).toContain('no-store')
+  expect(await response.json()).toEqual({ ok: true, db: true })
+})
+
+test('email preview and fresh-browser confirmation preserve the destination and protect the session', async () => {
+  const requester = client(),
+    phone = client(),
+    scanner = client()
+  const mail = await requester.mail('phone-link@example.test', '/account')
+  expect(mail.code).toMatch(/^\d{6}$/)
+  const message = signInEmail(origin + mail.path + '#' + mail.token, mail.code)
+  expect(message.text).toContain(mail.code)
+  expect(message.text).toContain(mail.token)
+  expect(message.text).toContain('15 minutes')
+  for (const method of ['GET', 'HEAD', 'GET']) {
+    const preview = await scanner.request(mail.path, { method })
+    expect(preview.status).toBe(200)
+    expect(preview.headers.getSetCookie().join('')).not.toContain('authjs.session-token')
+  }
+  const confirmation = await phone.form(mail.path, 'Confirm sign in', { link: mail.token })
+  expect(confirmation.headers.get('location')).toBe('/account')
+  const cookie = confirmation.headers
+    .getSetCookie()
+    .find((cookie) => cookie.startsWith('authjs.session-token='))
+  expect(Boolean(cookie && /HttpOnly/i.test(cookie) && /SameSite=lax/i.test(cookie))).toBe(true)
+  const session = await phone.request('/api/auth/session').then((r) => r.json())
+  expect(Object.keys(session).sort()).toEqual(['expires', 'user'])
+  expect(Object.keys(session.user).sort()).toEqual(['email', 'id', 'image', 'name'])
+  expect(session.user.email).toBe('phone-link@example.test')
+  expect((await requester.request('/account')).headers.get('location')).toContain('/signin')
+  expect((await scanner.request(mail.path)).headers.get('location')).toContain('reason=used')
+  expect(
+    (await requester.form('/signin/inbox', 'Sign in with code', { code: mail.code })).headers.get(
+      'location',
+    ),
+  ).toContain('reason=used')
+})
+
+test('phone code succeeds once and consumes the emailed link', async () => {
+  const c = client(),
+    mail = await c.mail('phone-code@example.test')
+  expect(
+    (await c.form('/signin/inbox', 'Sign in with code', { code: mail.code })).headers.get(
+      'location',
+    ),
+  ).toBe('/dashboard')
+  expect((await c.request('/dashboard')).status).toBe(200)
+  expect((await c.request(mail.path)).headers.get('location')).toContain('reason=used')
+  expect(
+    (await c.form('/signin/inbox', 'Sign in with code', { code: mail.code })).headers.get(
+      'location',
+    ),
+  ).toContain('reason=used')
+})
+
+test('expired links and codes explain how to request a new email', async () => {
+  const c = client(),
+    mail = await c.mail('phone-expired@example.test')
+  await db.signInChallenge.update({ where: { id: mail.id }, data: { expiresAt: new Date(0) } })
+  for (const response of [
+    await c.request(mail.path),
+    await c.form('/signin/inbox', 'Sign in with code', { code: mail.code }),
+  ]) {
+    const error = response.headers.get('location')!
+    const $ = load(await c.request(error).then((r) => r.text()))
+    expect($('main').text()).toContain('This link has expired. Request a new one.')
+    expect($('main a[href="/signin"]').text()).toContain('Request')
+  }
+})
+
+test('signed Stripe lifecycle updates the dashboard and queues each customer message once', async () => {
+  const c = client(),
+    email = 'stripe-cycle@example.test'
+  await c.login(email)
+  const customer = 'cus_website_cycle'
+  const user = await db.user.update({ where: { email }, data: { stripeCustomerId: customer } })
+  const plan = await db.plan.findUniqueOrThrow({ where: { id: 'throwing-month' } })
+  const price = 'price_website_cycle'
+  await db.stripePrice.create({ data: { id: price, planId: plan.id } })
+  const secret = randomBytes(32).toString('hex')
+  const stripe = new Stripe('local-fixture')
+  const sub = {
+    id: 'sub_website_cycle',
+    customer,
+    status: 'active',
+    cancel_at_period_end: false,
+    items: {
+      data: [{ price: { id: price }, current_period_end: Math.floor(Date.now() / 1000) + 86400 }],
+    },
+  }
+  vi.spyOn(stripe.subscriptions, 'retrieve').mockImplementation(
+    async () => structuredClone(sub) as unknown as Stripe.Response<Stripe.Subscription>,
+  )
+  const deliver = async (type: string) => {
+    const object = type.startsWith('invoice.') ? { subscription: sub.id } : sub
+    const payload = JSON.stringify({ id: 'evt_' + randomUUID(), type, data: { object } })
+    const signature = stripe.webhooks.generateTestHeaderString({ payload, secret })
+    await handleStripe(payload, signature, stripe, secret)
+    await handleStripe(payload, signature, stripe, secret)
+  }
+  const dashboard = async () =>
+    load(await c.request('/dashboard').then((r) => r.text()))('main').text()
+  expect(await dashboard()).toContain('No subscriptions yet.')
+  await deliver('customer.subscription.created')
+  expect(await dashboard()).toContain('Start intake')
+  const intake = {
+    name: 'Cycle Customer',
+    sport: 'Baseball',
+    position: 'Pitcher',
+    age: '20',
+    goals: 'Throwing',
+    injuries: 'None',
+    availability: 'Monday',
+  }
+  await c.form('/intake/throwing', 'Submit intake', intake)
+  expect(await dashboard()).toContain('Intake submitted')
+  expect((await c.request('/billing/history')).headers.get('location')).toBe('/demo/billing')
+  expect(await dashboard()).toContain('Billing history')
+  const outsider = client()
+  await outsider.login('other-cycle@example.test')
+  expect(await outsider.request('/intake/throwing').then((r) => r.text())).toContain(
+    'Intake opens when',
+  )
+  expect(await outsider.request('/dashboard').then((r) => r.text())).not.toContain(
+    'Intake submitted',
+  )
+  sub.status = 'past_due'
+  await deliver('invoice.payment_failed')
+  expect(await dashboard()).toContain('Payment failed')
+  expect(await c.request('/intake/throwing').then((r) => r.text())).toContain('Intake opens when')
+  sub.status = 'active'
+  await deliver('invoice.paid')
+  expect(await dashboard()).toContain('Intake submitted')
+  sub.cancel_at_period_end = true
+  await deliver('customer.subscription.updated')
+  expect(await dashboard()).toContain('ends at period close')
+  expect(await dashboard()).toContain('Intake submitted')
+  // Model time crossing the paid boundary while Stripe's deletion is still in transit.
+  await db.subscription.update({
+    where: { source_externalId: { source: 'stripe', externalId: sub.id } },
+    data: { currentPeriodEnd: new Date(0) },
+  })
+  expect(await dashboard()).toContain('Ended')
+  expect(await dashboard()).not.toContain('Intake submitted')
+  expect(await c.request('/intake/throwing').then((r) => r.text())).toContain('Intake opens when')
+  sub.status = 'canceled'
+  await deliver('customer.subscription.deleted')
+  sub.id = 'sub_website_cycle_again'
+  sub.status = 'active'
+  sub.cancel_at_period_end = false
+  await deliver('customer.subscription.created')
+  expect(await dashboard()).toContain('Start intake')
+  const jobs = await db.delivery.findMany({
+    where: { target: 'customer-email', payload: { path: ['userId'], equals: user.id } },
+    orderBy: { nextAttempt: 'asc' },
+  })
+  expect(jobs.map((j) => j.kind)).toEqual([
+    'started',
+    'intake_received',
+    'payment_failed',
+    'recovered',
+    'ending',
+    'ended',
+    'started',
+  ])
+  for (const [i, phrase] of [
+    'Complete your coaching intake',
+    'received your coaching intake',
+    'payment failed',
+    'up to date',
+    'You have access until then',
+    'subscription has ended',
+    'Complete your coaching intake',
+  ].entries()) {
+    expect(jobs[i].deliveredAt).toBeTruthy()
+    expect(customerEmail(jobs[i].kind, jobs[i].payload as Record<string, string>).text).toContain(
+      phrase,
+    )
+  }
+})
+
+test('a sign-in request requires the configured form origin', async () => {
+  const c = client(),
+    email = 'origin-check@example.test'
+  await c.form(
+    '/signin',
+    'Send sign-in link',
+    { email },
+    undefined,
+    c.request,
+    'https://other.example.test',
+  )
+  expect(await db.signInChallenge.count({ where: { email } })).toBe(0)
+})
+
+test('removing admin authority applies to an existing session, downloads and submitted actions', async () => {
+  const email = 'former-admin@example.test'
+  const former = client(),
+    admin = client()
+  await former.login(email)
+  const user = await db.user.update({ where: { email }, data: { roles: ['athlete', 'admin'] } })
+  await admin.login('admin@example.test')
+  for (const route of ['/admin', '/admin/intakes', '/admin/coach-database']) {
+    expect((await former.request(route)).headers.get('location')).toContain('/dashboard')
+  }
+  for (const resource of ['waitlist.csv', 'intakes.csv', 'coach-database.csv']) {
+    expect((await former.request('/admin/' + resource)).status).toBe(403)
+  }
+  for (const [label, fields] of [
+    ['Update access', { product: 'training', email, operation: 'grant' }],
+    ['Send test email', {}],
+  ] as const) {
+    const response = await admin.form(
+      '/admin',
+      label,
+      fields as Record<string, string>,
+      undefined,
+      former.request,
+    )
+    expect(response.headers.get('location')).toContain('/dashboard')
+  }
+  expect(await db.subscription.count({ where: { userId: user.id } })).toBe(0)
+  const sub = await db.subscription.create({
+    data: {
+      userId: user.id,
+      externalId: randomUUID(),
+      productKey: 'throwing',
+      source: 'stripe',
+      status: 'active',
+      intake: {
+        create: {
+          name: 'Private intake',
+          sport: 'Baseball',
+          position: 'Pitcher',
+          age: 20,
+          goals: 'Training',
+          injuries: 'None',
+          availability: 'Monday',
+        },
+      },
+    },
+  })
+  const revision = randomUUID()
+  await db.coachDatabaseAccess.create({ data: { userId: user.id, revision, status: 'pending' } })
+  for (const [path, label] of [
+    ['/admin/intakes', 'Mark reviewed'],
+    ['/admin/coach-database', 'Account created'],
+  ]) {
+    expect(
+      (await admin.form(path, label, {}, email, former.request)).headers.get('location'),
+    ).toContain('/dashboard')
+  }
+  expect(
+    (await db.coachingIntake.findUniqueOrThrow({ where: { subscriptionId: sub.id } })).reviewedAt,
+  ).toBeNull()
+  expect(
+    (await db.coachDatabaseAccess.findUniqueOrThrow({ where: { userId: user.id } })).revision,
+  ).toBe(revision)
+  await former.form('/account', 'Sign out')
+  expect((await former.request('/account')).headers.get('location')).toContain('/signin')
 })

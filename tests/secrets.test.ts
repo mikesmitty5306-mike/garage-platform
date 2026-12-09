@@ -9,6 +9,7 @@ test('distributable project files contain no provider secrets or private keys', 
       const file = join(dir, item.name)
       if (
         excluded.has(item.name) ||
+        file === 'render.env' ||
         item.name.endsWith('.log') ||
         item.name.endsWith('.tsbuildinfo') ||
         (item.name.startsWith('.env') && item.name !== '.env.example')

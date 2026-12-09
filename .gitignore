@@ -3,6 +3,7 @@ node_modules/
 .local/
 .npm-cache/
 .env*
+/render.env
 !.env.example
 *.log
 *.tsbuildinfo

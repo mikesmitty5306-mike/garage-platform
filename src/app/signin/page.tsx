@@ -14,7 +14,7 @@ export default async function SignIn({
     <Shell
       eyebrow="Your account"
       title="Sign in"
-      description="Enter your email and open the secure link to continue."
+      description="Enter your email to receive a sign-in link and a six-digit code."
     >
       <div className="panel narrow">
         {q.error && (

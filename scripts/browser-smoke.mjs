@@ -16,6 +16,7 @@ try {
   await page.getByLabel('Email address').fill('athlete@example.test')
   await page.getByRole('button', { name: 'Send sign-in link' }).click()
   await page.getByRole('link', { name: 'Open sign-in link' }).click()
+  await page.getByRole('button', { name: 'Confirm sign in' }).click()
   await page.getByRole('heading', { name: /Your dashboard/ }).waitFor()
   await page.getByRole('link', { name: 'Pricing', exact: true }).click()
   const invitationName = page.getByLabel('Name for your database invitation')
