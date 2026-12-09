@@ -1,6 +1,7 @@
 import { fakeCoachApi } from './fixtures/coach-api'
 import { coachConnector } from '../src/connectors'
 import { expect, test, vi } from 'vitest'
+import { load } from 'cheerio'
 import { db } from '../src/lib/db'
 import { confirmCoachAccess } from '../src/lib/coach-access'
 import { recordSubscription } from '../src/lib/entitlements'
@@ -123,7 +124,9 @@ test('automated access retries the same event, notifies the customer, and escala
       }),
     )
   const server = fakeCoachApi('fixture')
-  const mail: { to: string | string[]; text: string }[] = []
+  const mail: { to: string | string[]; text: string; html?: string }[] = []
+  const mailKeys: (string | null)[] = []
+  let rejectMail = false
   vi.stubEnv('PLATFORM_LOCAL', '0')
   vi.stubEnv('COACH_DB_URL', 'https://coach.example.test')
   vi.stubEnv('COACH_DB_API_URL', 'https://coach.example.test')
@@ -133,6 +136,8 @@ test('automated access retries the same event, notifies the customer, and escala
   vi.stubEnv('AUTH_RESEND_KEY', 'mock')
   const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     if (String(input) === 'https://api.resend.com/emails') {
+      mailKeys.push(new Headers(init?.headers).get('Idempotency-Key'))
+      if (rejectMail) throw new Error(String(init?.body))
       mail.push(JSON.parse(String(init?.body)))
       return new Response()
     }
@@ -165,25 +170,102 @@ test('automated access retries the same event, notifies the customer, and escala
     expect(mail).toHaveLength(0)
     expect(await confirmCoachAccess(admin.id, user.id, queued.revision, 'created')).toBe(false)
     server.fail = false
+    rejectMail = true
+    await retry(queued.revision)
+    expect(await state()).toMatchObject({ status: 'granting', invitationSentAt: null })
+    expect((await state()).lastResult).toContain('Delivery failed')
+    expect(await db.delivery.findUniqueOrThrow({ where: { id: waiting.id } })).toMatchObject({
+      lastError: 'Delivery failed',
+    })
+    rejectMail = false
     await retry(queued.revision)
     expect(server.calls.map((call) => call.body.event_id)).toEqual([
       queued.revision,
       queued.revision,
+      queued.revision,
     ])
-    expect(await state()).toMatchObject({ status: 'active', lastResult: 'Grant succeeded' })
+    const sent = await state()
+    expect(sent).toMatchObject({
+      status: 'active',
+      lastResult: 'Invitation sent',
+      invitationSentAt: expect.any(Date),
+    })
+    expect(mailKeys).toEqual([queued.revision, queued.revision])
     expect(await coachConnector().open(user)).toContain('coach.example.test')
     await drain()
-    expect(mail).toEqual([
-      expect.objectContaining({
-        to: user.email,
-        text: expect.stringContaining('invitation is on its way'),
-      }),
+    expect(mail).toHaveLength(1)
+    const first = server.grants.get(queued.revision)!
+    expect(mail[0]).toMatchObject({
+      to: user.email,
+      text: expect.stringContaining(first.invite_url!),
+    })
+    const html = load(mail[0].html!)
+    expect(html('a').text()).toBe('Set up your Coach Database account')
+    expect(html('a').attr('href')).toBe(first.invite_url)
+    for (const body of [mail[0].text, html.text()])
+      expect(body).toContain(new Date(first.expires_at!).toUTCString())
+
+    await expect(confirmCoachAccess(user.id, user.id, sent.revision, 'resend')).rejects.toThrow(
+      'Administrator',
+    )
+    expect(await confirmCoachAccess(admin.id, user.id, sent.revision, 'resend')).toBe(true)
+    expect(await confirmCoachAccess(admin.id, user.id, sent.revision, 'resend')).toBe(false)
+    const resend = await state()
+    expect(resend.revision).not.toBe(queued.revision)
+    expect(await coachConnector().open(user)).toContain('coach.example.test')
+    await drain()
+    const second = server.grants.get(resend.revision)!
+    expect(second.invite_url).not.toBe(first.invite_url)
+    expect(mail[1].text).toContain(second.invite_url)
+    expect((await state()).invitationSentAt!.getTime()).toBeGreaterThanOrEqual(
+      sent.invitationSentAt!.getTime(),
+    )
+    const records = JSON.stringify([
+      await state(),
+      await db.delivery.findMany({ where: { payload: { path: ['userId'], equals: user.id } } }),
+      await db.auditLog.findMany({ where: { subject: user.id } }),
     ])
+    for (const link of [first.invite_url!, second.invite_url!])
+      expect(records).not.toContain(new URL(link).searchParams.get('token'))
+
+    const latest = await state()
+    await confirmCoachAccess(admin.id, user.id, latest.revision, 'resend')
+    const failedResend = await state()
+    server.fail = true
+    for (let n = 0; n < 5; n++) await retry(failedResend.revision)
+    await drain()
+    expect(await state()).toMatchObject({
+      status: 'active',
+      invitationSentAt: latest.invitationSentAt,
+    })
+    expect(mail.at(-1)).toMatchObject({
+      to: [admin.email],
+      text: expect.stringContaining('could not be resent'),
+    })
+    server.fail = false
 
     await change('canceled')
     await drain()
     expect(await state()).toMatchObject({ status: 'revoked', lastResult: 'Revoke succeeded' })
     expect(await coachConnector().status(user)).toBe(false)
+    expect(await confirmCoachAccess(admin.id, user.id, (await state()).revision, 'resend')).toBe(
+      false,
+    )
+    server.registered.add(user.email)
+    await change('active')
+    await drain()
+    expect(await state()).toMatchObject({
+      status: 'active',
+      lastResult: 'Access restored',
+      invitationSentAt: null,
+    })
+    expect(mail.at(-1)).toMatchObject({
+      to: user.email,
+      text: expect.stringContaining('access is restored'),
+    })
+    expect(mail.at(-1)?.text).toContain('https://coach.example.test/login')
+    await change('canceled')
+    await drain()
     await change('active')
     server.fail = true
     for (const operation of ['grant', 'revoke']) {

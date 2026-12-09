@@ -4,13 +4,17 @@ import type { AddressInfo } from 'node:net'
 import { fakeCoachApi } from './fixtures/coach-api'
 import { coachConnectorMode } from '../src/lib/config'
 import { missingEnvironment } from '../src/lib/startup'
-import { expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { randomBytes } from 'node:crypto'
 import { jwtVerify } from 'jose'
 import { createConnector } from '../src/connectors'
 const user = { id: 'user1', email: 'user@example.test' },
   url = 'https://resource.example.test/records',
   issuer = 'https://platform.example.test'
+beforeEach(() => {
+  vi.stubEnv('PLATFORM_LOCAL', '1')
+})
+afterEach(() => vi.unstubAllEnvs())
 test.each(['gated-link', 'signed-redirect'])(
   '%s uses current entitlement and opens the fake tool',
   async (kind) => {
@@ -54,8 +58,8 @@ test('invite API signs grant and revoke bodies and the encoded status path', asy
     createConnector('invite-api', { ...settings, provisioningSecret: 'wrong' }).grant(coach, 'x'),
   ).rejects.toThrow('401')
   expect(await api.status(coach)).toBe(false)
-  await api.grant(coach, 'event-1')
-  await api.grant(coach, 'event-1')
+  expect(await api.grant(coach, 'event-1')).toBe('invited')
+  expect(await api.grant(coach, 'event-1')).toBe('invited')
   expect(await api.status(coach)).toBe(true)
   await api.revoke(coach, 'event-2')
   expect(await api.status(coach)).toBe(false)
@@ -65,6 +69,35 @@ test('invite API signs grant and revoke bodies and the encoded status path', asy
     { email: coach.email, event_id: 'event-2' },
   ])
 })
+
+test.each([
+  { state: 'invited', invite_url: 'https://coach.example.test/setup?token=private' },
+  { state: 'invited', invite_url: 'https://coach.example.test/setup', expires_at: 'yesterday' },
+  { state: 'active', login_url: 'javascript:void(0)' },
+  { state: 'other', login_url: 'https://coach.example.test' },
+])(
+  'rejects an unusable grant response without sending email or exposing its contents',
+  async (body) => {
+    vi.stubEnv('PLATFORM_LOCAL', '0')
+    const mail = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected email'))
+    try {
+      const connector = createConnector('invite-api', {
+        url,
+        issuer,
+        entitled: async () => true,
+        apiUrl: url,
+        provisioningSecret: 'fixture',
+        fetcher: async () => Response.json(body),
+      })
+      await expect(connector.grant(user)).rejects.toThrow(
+        /^Invalid Coach Database (grant response|invitation expiry)$/,
+      )
+      expect(mail).not.toHaveBeenCalled()
+    } finally {
+      mail.mockRestore()
+    }
+  },
+)
 
 test.each([
   ['', '', 'managed-access', []],

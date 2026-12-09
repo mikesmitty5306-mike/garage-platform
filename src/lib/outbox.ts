@@ -47,7 +47,7 @@ export async function drain(limit = 100) {
               (await coachEntitled(tx, data.userId)) === (data.status !== 'to_remove')
             if (current && !mockMode()) {
               const customer = ['account_created', 'invitation_requested'].includes(job.kind)
-              const escalation = ['grant_failed', 'revoke_failed'].includes(job.kind)
+              const escalation = ['grant_failed', 'revoke_failed', 'resend_failed'].includes(job.kind)
               const recipient = customer
                 ? data.email
                 : escalation

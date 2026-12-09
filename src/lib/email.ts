@@ -2,11 +2,12 @@ import { required } from './config'
 
 export async function sendEmail(
   to: string | string[],
-  message: { subject: string; text: string },
+  message: { subject: string; text: string; html?: string },
   deliveryId?: string,
 ) {
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
+    cache: 'no-store',
     redirect: 'error',
     signal: AbortSignal.timeout(8000),
     headers: {

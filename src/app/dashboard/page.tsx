@@ -49,6 +49,14 @@ export default async function Dashboard({
               <ProductPhoto product={p} />
               <h3>{p.name}</h3>
               <p>{p.description}</p>
+              {p.key === 'coach-db' && coachAccess?.invitationSentAt && (
+                <p>
+                  Invitation sent{' '}
+                  <time dateTime={coachAccess.invitationSentAt.toISOString()}>
+                    {coachAccess.invitationSentAt.toUTCString()}
+                  </time>
+                </p>
+              )}
               {p.key === 'coach-db' && coachAccess?.status !== 'active' ? (
                 <p>Access being set up. You will receive an invitation by email.</p>
               ) : (

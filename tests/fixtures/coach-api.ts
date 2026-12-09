@@ -1,12 +1,19 @@
-import { createHmac } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 
 // In-process HTTP service. Verify the received bytes before interpreting the request.
 export function fakeCoachApi(secret: string) {
   const members = new Set<string>()
   const events = new Map<string, string>()
+  const registered = new Set<string>()
+  const grants = new Map<
+    string,
+    { state: string; invite_url?: string; expires_at?: string; login_url?: string }
+  >()
   const calls: { action: string; body: Record<string, string> }[] = []
   const server = {
     calls,
+    registered,
+    grants,
     fail: false,
     async fetch(input: RequestInfo | URL, init?: RequestInit) {
       const req = new Request(input, init)
@@ -37,8 +44,23 @@ export function fakeCoachApi(secret: string) {
       if (events.has(body.event_id) && events.get(body.event_id) !== action + raw)
         return new Response(null, { status: 409 })
       events.set(body.event_id, action + raw)
-      if (action === 'grant') members.add(body.email)
-      else members.delete(body.email)
+      if (action === 'grant') {
+        members.add(body.email)
+        if (!grants.has(body.event_id)) {
+          grants.set(
+            body.event_id,
+            registered.has(body.email)
+              ? { state: 'active', login_url: 'https://coach.example.test/login' }
+              : {
+                  state: 'invited',
+                  invite_url: 'https://coach.example.test/setup?coach=1&token=' + randomUUID(),
+                  expires_at: new Date(Date.now() + 86400000).toISOString(),
+                },
+          )
+        }
+        return Response.json(grants.get(body.event_id))
+      }
+      members.delete(body.email)
       return new Response(null, { status: 204 })
     },
   }

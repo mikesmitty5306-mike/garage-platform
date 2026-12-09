@@ -286,6 +286,7 @@ model CoachDatabaseAccess {
   revision String
   connectorMode String @default("managed-access")
   lastResult String?
+  invitationSentAt DateTime?
 }
 
 model SignInChallenge {

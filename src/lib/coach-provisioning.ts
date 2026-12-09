@@ -32,7 +32,7 @@ export function deliverCoachProvisioning(job: Delivery) {
         await complete()
         return
       }
-      const grant = job.kind === 'grant'
+      const grant = job.kind === 'grant' || job.kind === 'resend'
       const entitled = await coachEntitled(tx, userId)
       if (entitled !== grant || coachConnectorMode() !== 'invite-api') {
         await syncCoachAccess(tx, userId, entitled)
@@ -40,9 +40,10 @@ export function deliverCoachProvisioning(job: Delivery) {
         return
       }
       const user = { id: userId, email, name }
+      let invited = false
       try {
         const api = coachConnector()
-        if (grant) await api.grant(user, revision)
+        if (grant) invited = (await api.grant(user, revision)) === 'invited'
         else await api.revoke(user, revision)
       } catch (error) {
         const attempt = job.attempts + 1
@@ -52,10 +53,11 @@ export function deliverCoachProvisioning(job: Delivery) {
           await recordCoachState(
             tx,
             userId,
-            grant ? 'pending' : 'to_remove',
+            access.status === 'active' ? 'active' : grant ? 'pending' : 'to_remove',
             'invite-api',
             job.kind + '_failed',
             lastResult + ' (manual action required)',
+            { target: 'coach-db-email' },
           )
           await tx.delivery.update({
             where: { id: job.id },
@@ -78,8 +80,9 @@ export function deliverCoachProvisioning(job: Delivery) {
         userId,
         grant ? 'active' : 'revoked',
         'invite-api',
-        grant ? 'invitation_requested' : 'account_removed',
-        grant ? 'Grant succeeded' : 'Revoke succeeded',
+        invited ? 'invitation_sent' : grant ? 'access_restored' : 'account_removed',
+        invited ? 'Invitation sent' : grant ? 'Access restored' : 'Revoke succeeded',
+        { invitationSentAt: invited ? new Date() : null },
       )
       await complete()
     },

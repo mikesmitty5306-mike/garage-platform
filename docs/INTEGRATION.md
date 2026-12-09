@@ -94,7 +94,9 @@ A billing source owns verification of its evidence. Write its verified subscript
 
 ## Coach Database access
 
-With both `COACH_DB_API_URL` and `COACH_DB_PROVISIONING_SECRET` configured, Coach Database uses the invite-api connector. It signs each grant and revoke with HMAC-SHA256 and reuses the same event ID across retries. Successful grants activate access and queue a customer email. Successful removals are marked revoked. After five failed attempts, Admin shows a manual task and the outbox alerts `ADMIN_EMAILS`.
+With both `COACH_DB_API_URL` and `COACH_DB_PROVISIONING_SECRET` configured, Coach Database uses the invite-api connector. It signs each grant and revoke with HMAC-SHA256. Grant returns either `{state: "invited", invite_url, expires_at}` or `{state: "active", login_url}`. The platform emails the setup link and expiry or the restored-access login link during the grant job. The provisioning service must replay the same grant response for retries with the same event ID. The platform also uses that ID for mail idempotency.
+
+Admin and the customer dashboard show **Invitation sent** with the UTC send time once the email service accepts an invitation. **Resend invitation** in Admin requests a fresh grant with a new event ID. The platform keeps the send time and excludes the invitation URL from its records and logs. Successful removals are marked revoked. After five failed attempts, Admin shows a manual task and the outbox alerts `ADMIN_EMAILS`.
 
 With either setting absent, Coach Database uses the managed-access connector. An effective grant queues a provision task and email to `COACH_INTAKE_EMAIL`. Staff send the invitation in the external database and confirm **Account created** in Admin. The platform emails the customer the `COACH_DB_URL` and displays the dashboard link. Access stays available while Stripe retries a failed payment. When the last grant ends, the link disappears, staff receive a removal task and email, and **Account removed** closes the task. Each transition and email result is recorded in the audit log.
 

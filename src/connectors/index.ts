@@ -1,13 +1,21 @@
 import { createHmac, randomUUID } from 'node:crypto'
 import { SignJWT } from 'jose'
-import { coachConnectorMode, origin } from '../lib/config'
+import { coachConnectorMode, mockMode, origin } from '../lib/config'
+import { coachInvitationEmail, coachRestoredEmail } from '../content/email'
+import { sendEmail } from '../lib/email'
 import { db } from '../lib/db'
 import { coachDatabaseUrl, coachEntitled, reconcileCoachAccess } from '../lib/coach-access'
 
 export class AccessRequiredError extends Error {}
 export type ConnectorUser = { id: string; email: string; name?: string | null }
+function secureToolUrl(url: URL) {
+  return (
+    url.protocol === 'https:' ||
+    (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))
+  )
+}
 export interface AccessConnector {
-  grant(user: ConnectorUser, eventId?: string): Promise<void>
+  grant(user: ConnectorUser, eventId?: string): Promise<void | 'invited' | 'active'>
   revoke(user: ConnectorUser, eventId?: string): Promise<void>
   status(user: ConnectorUser): Promise<boolean>
   open(user: ConnectorUser): Promise<string>
@@ -23,11 +31,7 @@ type Settings = {
 }
 export function createConnector(kind: string, c: Settings): AccessConnector {
   const url = new URL(c.url)
-  if (
-    url.protocol !== 'https:' &&
-    !(url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))
-  )
-    throw new Error('Configure an HTTPS tool URL')
+  if (!secureToolUrl(url)) throw new Error('Configure an HTTPS tool URL')
   const canOpen =
     kind === 'managed-access' || kind === 'invite-api'
       ? async (user: ConnectorUser) =>
@@ -80,11 +84,7 @@ export function createConnector(kind: string, c: Settings): AccessConnector {
   ) {
     if (!c.apiUrl || !c.provisioningSecret) throw new Error('Configure Coach Database provisioning')
     const endpoint = new URL(c.apiUrl.replace(/\/+$/, '') + '/api/provisioning/coaches/' + action)
-    if (
-      endpoint.protocol !== 'https:' &&
-      !(endpoint.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(endpoint.hostname))
-    )
-      throw new Error('Configure an HTTPS provisioning API URL')
+    if (!secureToolUrl(endpoint)) throw new Error('Configure an HTTPS provisioning API URL')
     const read = action === 'status'
     if (read) endpoint.searchParams.set('email', user.email)
     const body = read
@@ -100,6 +100,7 @@ export function createConnector(kind: string, c: Settings): AccessConnector {
       .digest('hex')
     const result = await (c.fetcher || fetch)(endpoint, {
       method: read ? 'GET' : 'POST',
+      cache: 'no-store',
       redirect: 'error',
       signal: AbortSignal.timeout(5000),
       headers: {
@@ -109,24 +110,42 @@ export function createConnector(kind: string, c: Settings): AccessConnector {
       },
       body,
     })
-    if (read && result.status === 404) return false
-    if (!result.ok) throw new Error('Coach Database API returned HTTP ' + result.status)
-    if (!read) return true
-    const state = await result.json()
-    if (typeof state?.active === 'boolean') return state.active
-    if (state?.status === 'active') return true
-    if (['inactive', 'revoked', 'pending'].includes(state?.status)) return false
-    throw new Error('Invalid Coach Database status response')
+    if (!result.ok && !(read && result.status === 404))
+      throw new Error('Coach Database API returned HTTP ' + result.status)
+    return result
   }
   return {
     ...base,
     async grant(user, eventId = randomUUID()) {
-      await provision(user, 'grant', eventId)
+      const response = await provision(user, 'grant', eventId)
+      const data = await response.json().catch(() => null)
+      const link = data?.state === 'invited' ? data.invite_url : data?.login_url
+      const url = typeof link === 'string' && URL.canParse(link) ? new URL(link) : null
+      if (!url || !secureToolUrl(url) || url.username || url.password)
+        throw new Error('Invalid Coach Database grant response')
+      if (data.state === 'invited') {
+        const expiry = new Date(typeof data.expires_at === 'string' ? data.expires_at : NaN)
+        if (!(expiry.getTime() > Date.now()))
+          throw new Error('Invalid Coach Database invitation expiry')
+        if (!mockMode()) await sendEmail(user.email, coachInvitationEmail(link, expiry), eventId)
+        return 'invited'
+      }
+      if (data.state !== 'active') throw new Error('Invalid Coach Database grant response')
+      if (!mockMode()) await sendEmail(user.email, coachRestoredEmail(link), eventId)
+      return 'active'
     },
     async revoke(user, eventId = randomUUID()) {
       await provision(user, 'revoke', eventId)
     },
-    status: (user) => provision(user, 'status'),
+    async status(user) {
+      const response = await provision(user, 'status')
+      if (response.status === 404) return false
+      const state = await response.json()
+      if (typeof state?.active === 'boolean') return state.active
+      if (state?.status === 'active') return true
+      if (['inactive', 'revoked', 'pending'].includes(state?.status)) return false
+      throw new Error('Invalid Coach Database status response')
+    },
   }
 }
 export function coachConnector() {

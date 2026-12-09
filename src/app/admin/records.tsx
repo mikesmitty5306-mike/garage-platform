@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { canResendCoachInvitation } from '@/lib/coach-access'
 import { confirmDatabaseAccount, reviewIntake } from '../actions'
 import {
   accessHeaders,
@@ -60,25 +61,26 @@ export function AccessTable({
   return (
     <Records
       title="Coach Database access"
-      headers={[...accessHeaders, 'Action']}
-      rows={access.map((task) => [
-        ...accessRow(task),
-        (task.status === 'pending' || task.status === 'to_remove') && (
-          <form action={confirmDatabaseAccount} key={task.revision}>
-            {inAccountList && <input type="hidden" name="view" value="accounts" />}
-            <input type="hidden" name="userId" value={task.userId} />
-            <input type="hidden" name="revision" value={task.revision} />
-            <input
-              type="hidden"
-              name="operation"
-              value={task.status === 'pending' ? 'created' : 'removed'}
-            />
-            <button className="btn secondary">
-              {task.status === 'pending' ? 'Account created' : 'Account removed'}
-            </button>
-          </form>
-        ),
-      ])}
+      headers={[...accessHeaders, 'Invitation sent (UTC)', 'Action']}
+      rows={access.map((task) => {
+        const actions = []
+        if (task.status === 'pending') actions.push(['created', 'Account created'])
+        if (task.status === 'to_remove') actions.push(['removed', 'Account removed'])
+        if (canResendCoachInvitation(task)) actions.push(['resend', 'Resend invitation'])
+        return [
+          ...accessRow(task),
+          task.invitationSentAt?.toUTCString(),
+          actions.map(([operation, label]) => (
+            <form action={confirmDatabaseAccount} key={operation}>
+              {inAccountList && <input type="hidden" name="view" value="accounts" />}
+              <input type="hidden" name="userId" value={task.userId} />
+              <input type="hidden" name="revision" value={task.revision} />
+              <input type="hidden" name="operation" value={operation} />
+              <button className="btn secondary">{label}</button>
+            </form>
+          )),
+        ]
+      })}
     />
   )
 }

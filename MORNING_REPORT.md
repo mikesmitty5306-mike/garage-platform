@@ -1,5 +1,13 @@
 # Morning report
 
+## Invite email
+
+The platform emails invited customers a **Set up your Coach Database account** button and the link expiry. Customers with an existing active account receive an access-restored email with the returned login link. Both Admin and the dashboard show **Invitation sent** and the UTC send time after the mail service accepts an invitation.
+
+**Resend invitation** in Admin calls grant with a new event ID. Automatic retries reuse the original grant and email idempotency key. Invitation URLs pass directly from the provisioning response to the email service. Apply migration `0008_coach_invitation_sent` to add the send timestamp.
+
+Lint and typecheck passed. Separate runs passed 54 repository tests in Vitest and the Python SDK test. The fake provisioning service covered both grant responses, resend, mail retries and token exclusion from stored records. A separate render check verified the timestamp on both screens and the Admin action. The full `npm test` runner was blocked at startup when the sandbox denied its local PostgreSQL listener (`EPERM`).
+
 ## Adjustments 4
 
 ### Sign-in and customer account
@@ -56,7 +64,7 @@ git push origin main
 
 Set `COACH_DB_API_URL` and `COACH_DB_PROVISIONING_SECRET` together to enable signed Coach Database provisioning. Keep `COACH_DB_URL` as the customer sign-in destination. With either provisioning setting absent, staff handle access through Admin.
 
-An effective grant queues one invitation. Successful provisioning activates the dashboard link and queues an email telling the customer their invitation is on its way. An effective revoke hides the link immediately and records the account as revoked once the API succeeds. Admin shows each coach’s connector mode and most recent result.
+An effective grant queues provisioning and sends the customer email described under **Invite email**. An effective revoke hides the link immediately and records the account as revoked once the API succeeds. Admin shows each coach’s connector mode and most recent result.
 
 The outbox retries with the same event ID after 30 seconds, 1 minute, 2 minutes and 4 minutes. A fifth failure creates a manual account task and queues an alert to `ADMIN_EMAILS`. Migration `0006_coach_provisioning` preserves existing managed accounts.
 

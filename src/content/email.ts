@@ -20,7 +20,45 @@ export function intakeEmail(adminUrl: string) {
   }
 }
 
+export function coachInvitationEmail(url: string, expiresAt: Date) {
+  const label = 'Set up your Coach Database account'
+  const expiry = 'This invitation expires on ' + expiresAt.toUTCString() + '.'
+  const href = url
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+  return {
+    subject: label,
+    text: label + '\n' + url + '\n\n' + expiry,
+    html:
+      '<p><a style="display:inline-block;padding:12px 18px;background:#161712;color:#fff;text-decoration:none" href="' +
+      href +
+      '">' +
+      label +
+      '</a></p><p>' +
+      expiry +
+      '</p>',
+  }
+}
+
+export function coachRestoredEmail(url: string) {
+  return {
+    subject: 'Your Coach Database access is restored',
+    text: 'Your Coach Database access is restored. Sign in to Coach Database.\n\n' + url,
+  }
+}
+
 export function coachAccessEmail(kind: string, email: string, name: string | null, url?: string) {
+  if (kind === 'resend_failed')
+    return {
+      subject: 'Coach Database invitation needs review',
+      text:
+        'The invitation for ' +
+        email +
+        ' could not be resent. Review the account in Admin.\n\n' +
+        url,
+    }
   if (kind === 'invitation_requested')
     return {
       subject: 'Your Coach Database invitation is on its way',

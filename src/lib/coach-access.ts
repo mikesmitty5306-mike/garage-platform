@@ -20,24 +20,34 @@ export async function recordCoachState(
   connectorMode: string,
   action: string,
   lastResult: string,
-  actor?: string,
+  options: {
+    target?: 'coach-db-email' | 'coach-db-api'
+    actor?: string
+    invitationSentAt?: Date | null
+  } = {},
 ) {
   const revision = randomUUID()
-  const state = { status, revision, connectorMode, lastResult }
+  const state = {
+    status,
+    revision,
+    connectorMode,
+    lastResult,
+    invitationSentAt: options.invitationSentAt,
+  }
   await tx.coachDatabaseAccess.upsert({
     where: { userId },
     create: { userId, ...state },
     update: state,
   })
   let deliveryId: string | undefined
-  if (status !== 'revoked') {
+  if (options.target) {
     const user = await tx.user.findUniqueOrThrow({
       where: { id: userId },
       select: { email: true, name: true },
     })
     const delivery = await tx.delivery.create({
       data: {
-        target: status === 'granting' || status === 'revoking' ? 'coach-db-api' : 'coach-db-email',
+        target: options.target,
         kind: action,
         payload: { userId, revision, status, ...user },
       },
@@ -48,7 +58,7 @@ export async function recordCoachState(
     data: {
       action: 'coach-db.' + action,
       subject: userId,
-      detail: JSON.stringify({ actor, revision, deliveryId }),
+      detail: JSON.stringify({ actor: options.actor, revision, deliveryId }),
     },
   })
 }
@@ -70,6 +80,7 @@ export async function syncCoachAccess(tx: Tx, userId: string, entitled: boolean,
       mode,
       operation,
       'Queued for ' + operation,
+      { target: 'coach-db-api', invitationSentAt: null },
     )
   } else {
     await recordCoachState(
@@ -79,6 +90,7 @@ export async function syncCoachAccess(tx: Tx, userId: string, entitled: boolean,
       mode,
       entitled ? 'provision' : 'to_remove',
       entitled ? 'Invitation requested' : 'Removal requested',
+      { target: 'coach-db-email', invitationSentAt: null },
     )
   }
 }
@@ -97,6 +109,17 @@ export function reconcileCoachAccess(userId: string) {
   })
 }
 
+export function canResendCoachInvitation(access: {
+  connectorMode: string
+  status: CoachAccessStatus
+}) {
+  return (
+    coachConnectorMode() === 'invite-api' &&
+    access.connectorMode === 'invite-api' &&
+    (access.status === 'active' || access.status === 'pending')
+  )
+}
+
 export async function confirmCoachAccess(
   actor: string,
   userId: string,
@@ -110,7 +133,17 @@ export async function confirmCoachAccess(
     const access = await tx.coachDatabaseAccess.findUnique({ where: { userId } })
     if (!access || access.revision !== revision) return false
     const entitled = await coachEntitled(tx, userId)
-    if (operation === 'created' && access.status === 'pending' && entitled) {
+    if (operation === 'resend' && entitled && canResendCoachInvitation(access)) {
+      await recordCoachState(
+        tx,
+        userId,
+        access.status === 'active' ? 'active' : 'granting',
+        'invite-api',
+        'resend',
+        'Resend requested',
+        { actor, target: 'coach-db-api' },
+      )
+    } else if (operation === 'created' && access.status === 'pending' && entitled) {
       await recordCoachState(
         tx,
         userId,
@@ -118,7 +151,7 @@ export async function confirmCoachAccess(
         access.connectorMode,
         'account_created',
         'Admin confirmed account creation',
-        actor,
+        { actor, target: 'coach-db-email', invitationSentAt: null },
       )
     } else if (operation === 'removed' && access.status === 'to_remove' && !entitled) {
       if (access.connectorMode === 'invite-api') {
@@ -129,7 +162,7 @@ export async function confirmCoachAccess(
           access.connectorMode,
           'account_removed',
           'Admin confirmed removal',
-          actor,
+          { actor, invitationSentAt: null },
         )
         return true
       }
